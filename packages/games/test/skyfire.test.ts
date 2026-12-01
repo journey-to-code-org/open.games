@@ -2,7 +2,7 @@
 // (chains, grazes, medals, perfect waves), extra ships, and that a boss turns up on the fifth wave.
 import { mulberry32 } from "@journey-to-code/rules";
 import { describe, expect, it } from "vitest";
-import { SKYFIRE_FIELD, SKYFIRE_PRESETS, SKYFIRE_SPEED, skyfire, type SkyfireInput, type SkyfireState } from "../src/index.js";
+import { SKYFIRE_FIELD, SKYFIRE_PRESETS, SKYFIRE_SPEED, SKYFIRE_WELL_REACH, skyfire, type SkyfireInput, type SkyfireState } from "../src/index.js";
 
 const ARCADE = SKYFIRE_PRESETS[0]!;
 const still: SkyfireInput = { dx: 0, dy: 0, fire: false, bomb: false };
@@ -273,6 +273,8 @@ describe("Shitstorm (skyfire)", () => {
     let down = false;
     for (let t = 0; t < 60 * 60 * 5 && !down; t++) {
       s.pilots[0]!.ghost = 5;
+      // (With guns enough to bring it down before it leaves: which waves come first, and so what they drop, is the seed's business.)
+      s.pilots[0]!.power = Math.max(4, s.pilots[0]!.power);
       skyfire.step(s, [skyfire.bot(s, 0, { skill: 1, sloppy: 0 }, rand)]);
       const v = s.tick % 30 === 0 ? skyfire.view(s) : null;
       if (v?.boss) {
@@ -288,6 +290,115 @@ describe("Shitstorm (skyfire)", () => {
     expect(down).toBe(true);
     expect(s.bullets).toHaveLength(0);
     expect(s.drops.length).toBeGreaterThanOrEqual(10);
+  });
+
+  /** One of the newer foes, put where a test wants it. */
+  const put = (s: SkyfireState, kind: SkyfireState["foes"][number]["kind"], x: number, y: number, more: Partial<SkyfireState["foes"][number]> = {}) => {
+    const f = { id: s.nextId++, kind, x, y, vx: 0, vy: 20, r: 200, hp: 1000, max: 1000, t: 0, a: 0, b: 0, cool: 1e9, worth: 100, wave: -1, ...more };
+    s.foes.push(f);
+    return f;
+  };
+
+  it("has a seeker slide towards the nearest ship as it falls, and not turn back once it is past", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    const f = put(s, "seeker", p.x - 2000, 1000, { vy: 30 });
+    for (let t = 0; t < 60; t++) skyfire.step(s, [still]);
+    expect(f.x).toBeGreaterThan(p.x - 2000 + 600);
+    expect(f.y).toBeGreaterThan(1000);
+    // Below the ship it keeps the way it was going.
+    const below = put(s, "seeker", p.x + 1500, p.y + 200, { vy: 30 });
+    skyfire.step(s, [still]);
+    skyfire.step(s, [still]);
+    expect(below.vx).toBe(0);
+  });
+
+  it("has a weaver step out of the way of a shot, until it is out of breath or out of field", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    p.y = 7000;
+    const f = put(s, "weaver", p.x, 4000, { a: 22, vy: 0, r: 180 });
+    // Fired at steadily from right underneath, it is somewhere else when the shots get there...
+    for (let t = 0; t < 30; t++) skyfire.step(s, [{ ...still, fire: true }]);
+    expect(Math.abs(f.x - p.x)).toBeGreaterThan(300);
+    expect(f.hp).toBe(1000);
+    expect(f.a).toBeLessThan(22);
+    // ...but followed, it runs out of breath, and then it is hit like anything else.
+    for (let t = 0; t < 400 && f.hp === 1000; t++) {
+      const dx = Math.max(-SKYFIRE_SPEED, Math.min(SKYFIRE_SPEED, f.x - p.x));
+      skyfire.step(s, [{ dx, dy: 0, fire: true, bomb: false }]);
+    }
+    expect(f.hp).toBeLessThan(1000);
+  });
+
+  it("breaks a splitter into three shards, which don't count against a perfect wave", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    put(s, "splitter", p.x, p.y - 900, { hp: 10, max: 10, r: 300, vy: 0 });
+    for (let t = 0; t < 12 && !kinds(s).includes("split"); t++) skyfire.step(s, [{ ...still, fire: true }]);
+    expect(kinds(s)).toContain("split");
+    const shards = s.foes.filter((f) => f.kind === "shard");
+    expect(shards).toHaveLength(3);
+    expect(shards.every((f) => f.wave === -1)).toBe(true);
+    // Thrown up and out, and then they come down.
+    const first = shards.map((f) => f.y);
+    for (let t = 0; t < 40; t++) skyfire.step(s, [{ dx: SKYFIRE_SPEED, dy: 0, fire: false, bomb: false }]);
+    const now = s.foes.filter((f) => f.kind === "shard");
+    expect(now.length).toBeGreaterThan(0);
+    for (const f of now) expect(f.y).toBeGreaterThan(Math.min(...first));
+  });
+
+  it("has a well pull a ship in reach towards it, never as hard as the ship can fly, and say how far it reaches", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    const f = put(s, "well", p.x + 1200, p.y - 900, { a: 0, vy: 0, r: 380 });
+    const from = { x: p.x, y: p.y };
+    skyfire.step(s, [still]);
+    expect(p.x).toBeGreaterThan(from.x);
+    expect(p.y).toBeLessThan(from.y);
+    expect(Math.hypot(p.x - from.x, p.y - from.y)).toBeLessThan(SKYFIRE_SPEED / 2);
+    expect(skyfire.view(s).things.find((t) => t.id === f.id)?.range).toBe(SKYFIRE_WELL_REACH);
+    // Out of reach, a ship is left alone.
+    p.x = 300;
+    p.y = 7600;
+    f.x = 5500;
+    f.y = 1500;
+    skyfire.step(s, [still]);
+    expect([p.x, p.y]).toEqual([300, 7600]);
+  });
+
+  it("takes the bullets round a well with it when the well goes", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    p.ghost = 600;
+    const f = put(s, "well", p.x, p.y - 1200, { hp: 10, max: 10, a: 0, vy: 0, r: 380 });
+    bullet(s, f.x + 900, f.y);
+    bullet(s, f.x - 1000, f.y - 600);
+    bullet(s, 300, 300);
+    for (let t = 0; t < 12 && !kinds(s).includes("implode"); t++) skyfire.step(s, [{ ...still, fire: true }]);
+    expect(kinds(s)).toContain("implode");
+    expect(s.bullets).toHaveLength(1);
+  });
+
+  it("brings the newer foes on from the third wave, and never two wells in one", () => {
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 12; seed++) {
+      for (const wave of [2, 3, 7, 13]) {
+        const s = skyfire.newGame(ARCADE, 1, seed);
+        skyfire.step(s, []);
+        s.wave = wave - 1;
+        s.queue = [];
+        s.foes = [];
+        s.clearedAt = 1;
+        s.tick += 100;
+        skyfire.step(s, []);
+        const coming = [...s.queue.map((q) => q.kind), ...s.foes.map((f) => f.kind)];
+        if (wave === 2) for (const kind of coming) expect(["drone", "dart"]).toContain(kind);
+        expect(coming.filter((kind) => kind === "well").length).toBeLessThanOrEqual(1);
+        for (const kind of coming) seen.add(kind);
+      }
+    }
+    for (const kind of ["seeker", "weaver", "splitter", "well"]) expect(seen, kind).toContain(kind);
   });
 
   it("gets harder: later waves bring more, and faster", () => {

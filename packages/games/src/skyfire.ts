@@ -73,7 +73,7 @@ export interface SkyfireInput {
   bomb: boolean;
 }
 
-type FoeKind = "drone" | "dart" | "gunship" | "spinner" | "carrier" | "boss";
+type FoeKind = "drone" | "dart" | "gunship" | "spinner" | "carrier" | "boss" | "seeker" | "weaver" | "splitter" | "shard" | "well";
 type DropKind = "power" | "bomb" | "medal";
 
 interface Pilot {
@@ -271,7 +271,18 @@ const FOES: Record<FoeKind, { r: number; hp: number; worth: number }> = {
   spinner: { r: 290, hp: 450, worth: 600 },
   carrier: { r: 540, hp: 3200, worth: 3000 },
   boss: { r: 720, hp: 22000, worth: 20000 },
+  // Four that don't keep to their lanes (and what one of them breaks into): they come at you.
+  seeker: { r: 190, hp: 70, worth: 200 },
+  weaver: { r: 180, hp: 50, worth: 400 },
+  splitter: { r: 300, hp: 260, worth: 500 },
+  shard: { r: 130, hp: 20, worth: 100 },
+  well: { r: 380, hp: 1400, worth: 1500 },
 };
+/** How far a well reaches, and how far round it its going takes the bullets with it. */
+export const SKYFIRE_WELL_REACH = 2600;
+const WELL_SWALLOWS = 1700;
+/** How many ticks a weaver can keep stepping out of the way before it has to stop for breath. */
+const WEAVER_WIND = 22;
 
 function nextWave(s: SkyfireState) {
   const rand = nextRandom(s);
@@ -332,6 +343,22 @@ function nextWave(s: SkyfireState) {
           for (let i = 0; i < n; i++) add(at + i * 40, "spinner", pick(900, W - 900), 0, 10, pick(0, 35999), 0);
         }],
         [9, 7, () => add(at, "carrier", pick(1800, W - 1800), 0, 20, 1500, rand() < 0.5 ? 5 : -5)],
+        [3, 3, () => {
+          // Seekers, spread across the top: each slides towards whoever is nearest as it falls.
+          const n = 4 + Math.min(3, Math.floor(wave / 5));
+          for (let i = 0; i < n; i++) add(at + i * 12, "seeker", (W * (i + 1)) / (n + 1) + pick(-200, 200), 0, 30);
+        }],
+        [4, 4, () => {
+          const n = wave >= 12 ? 2 : 1;
+          for (let i = 0; i < n; i++) add(at + i * 50, "splitter", n === 1 ? pick(1000, W - 1000) : i ? W - 1500 : 1500, 0, 16);
+        }],
+        [3, 5, () => {
+          // Weavers: they step out of the way of what you fire, until they are out of breath.
+          const n = 2 + Math.min(2, Math.floor(wave / 8));
+          for (let i = 0; i < n; i++) add(at + i * 26, "weaver", pick(700, W - 700), 0, 22, WEAVER_WIND, 0);
+        }],
+        // One well a wave is plenty.
+        ...(queue.some((q) => q.kind === "well") ? [] : ([[6, 6, () => add(at, "well", pick(1500, W - 1500), 0, 24, pick(1500, 2500), 0)]] as [number, number, () => void][])),
       ];
       const open = options.filter(([cost, from]) => from <= wave && cost <= budget + 1);
       const [cost, , make] = open[Math.floor(rand() * open.length)] ?? options[0]!;
@@ -473,6 +500,85 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
       }
       break;
     }
+    case "seeker": {
+      // It falls, and slides towards whoever is nearest for as long as it is above them. Once past, it can't turn back.
+      const target = nearestPilot(s, f.x, f.y);
+      if (target && f.y < target.y - 300) f.vx = clamp(f.vx + (target.x > f.x + 40 ? 2 : target.x < f.x - 40 ? -2 : 0), -(24 + Math.min(16, r)), 24 + Math.min(16, r));
+      f.x = clamp(f.x + f.vx, 150, W - 150);
+      f.y += f.vy + Math.min(10, r >> 1);
+      break;
+    }
+    case "weaver": {
+      // `a` is the breath it has left, `b` counts the ticks until it gets one back, and `vx` is the way it is stepping (0: it isn't).
+      const target = nearestPilot(s, f.x, f.y);
+      let from: Shot | null = null;
+      for (const shot of s.shots) {
+        if (shot.y <= f.y || shot.y - f.y > 1900 || Math.abs(shot.x - f.x) > f.r + 190) continue;
+        if (!from || shot.y < from.y) from = shot;
+      }
+      if (from && f.a > 0) {
+        // Away from the shot, and the same way until it is clear: at the edge of the field there is nowhere to go, and it is caught.
+        if (f.vx === 0) f.vx = f.x >= from.x ? 1 : -1;
+        f.x = clamp(f.x + f.vx * 52, 250, W - 250);
+        f.a--;
+        f.b = 0;
+      } else {
+        f.vx = 0;
+        if (target && f.y < target.y - 300) f.x += target.x > f.x + 60 ? 9 : target.x < f.x - 60 ? -9 : 0;
+        if (f.a < WEAVER_WIND && ++f.b >= 3) {
+          f.a++;
+          f.b = 0;
+        }
+      }
+      f.y += f.vy;
+      if (--f.cool <= 0 && onField) {
+        fireFan(s, f.x, f.y, 1, 0, bulletSpeed(s, 40), "pink");
+        f.cool = Math.max(60, 150 - r * 5);
+      }
+      break;
+    }
+    case "splitter": {
+      f.x = clamp(f.x + (Math.floor(f.t / 50) % 2 ? -10 : 10), 300, W - 300);
+      f.y += f.vy;
+      if (r >= 5 && --f.cool <= 0 && onField) {
+        fireRing(s, f.x, f.y, 6, (f.t * 41) % 36000, bulletSpeed(s, 26), "blue");
+        f.cool = 130;
+      }
+      break;
+    }
+    case "shard": {
+      // Thrown out of a splitter, then down the field faster and faster, drifting towards whoever is nearest.
+      const target = nearestPilot(s, f.x, f.y);
+      if (target && f.y < target.y - 300) f.vx = clamp(f.vx + (target.x > f.x ? 1 : -1), -34, 34);
+      f.vy = Math.min(48 + Math.min(14, r), f.vy + 2);
+      f.x = clamp(f.x + f.vx, 120, W - 120);
+      f.y += f.vy;
+      break;
+    }
+    case "well": {
+      if (f.t > 1000) f.y -= 20;
+      else if (f.y < f.a) f.y += f.vy;
+      else {
+        // It pulls every ship in reach towards it: harder the closer the ship is, and never as hard as a ship can fly.
+        for (const p of s.pilots) {
+          if (!flying(p)) continue;
+          const dx = f.x - p.x;
+          const dy = f.y - p.y;
+          const far = Math.sqrt(dx * dx + dy * dy);
+          if (far >= SKYFIRE_WELL_REACH || far < 1) continue;
+          const [vx, vy] = toward(p.x, p.y, f.x, f.y, 5 + Math.round(((SKYFIRE_WELL_REACH - far) * 15) / SKYFIRE_WELL_REACH));
+          p.x = clamp(p.x + vx, 200, W - 200);
+          p.y = clamp(p.y + vy, 500, H - 300);
+        }
+        // And a ring now and then, with a way through it.
+        if (--f.cool <= 0) {
+          const count = 16 + Math.min(8, r);
+          fireRing(s, f.x, f.y, count, (f.t * 73) % 36000, bulletSpeed(s, 22), "blue", (f.t / 7) % count | 0, 3);
+          f.cool = Math.max(70, 120 - r * 2);
+        }
+      }
+      break;
+    }
   }
   return f.y < H + 700 && f.y > -1400 && f.x > -900 && f.x < W + 900;
 }
@@ -504,6 +610,23 @@ function dropFrom(s: SkyfireState, f: Foe) {
       put("bomb", 500);
       for (let i = 0; i < 10; i++) put("medal", 1800);
       break;
+    case "seeker":
+    case "shard":
+      if (rand() < 0.3) put("medal", 0);
+      break;
+    case "weaver":
+      put("medal", 0);
+      if (rand() < 0.12) put("power", 0);
+      break;
+    case "splitter":
+      put(rand() < 0.4 ? "power" : "medal", 300);
+      put("medal", 300);
+      break;
+    case "well":
+      put("power", 300);
+      if (rand() < 0.3) put("bomb", 300);
+      for (let i = 0; i < 4; i++) put("medal", 900);
+      break;
   }
 }
 
@@ -524,6 +647,21 @@ function kill(s: SkyfireState, f: Foe, seat: number) {
     // Its bullets go with it.
     for (const b of s.bullets) say(s, "fizz", b.x, b.y);
     s.bullets = [];
+  }
+  if (f.kind === "well") {
+    // A well takes the bullets round it with it as it goes: it is worth going for.
+    s.bullets = s.bullets.filter((b) => {
+      if (!touching(b.x, b.y, b.r, f.x, f.y, WELL_SWALLOWS)) return true;
+      say(s, "fizz", b.x, b.y);
+      return false;
+    });
+    say(s, "implode", f.x, f.y, { amount: WELL_SWALLOWS });
+  }
+  if (f.kind === "splitter" && s.foes.length < MAX_FOES - 3) {
+    // It breaks into three, thrown out and up before they come down.
+    const base = FOES.shard;
+    for (const [vx, vy] of [[-30, -14], [0, -26], [30, -14]] as const) s.foes.push({ id: s.nextId++, kind: "shard", x: f.x, y: f.y, vx, vy, r: base.r, hp: base.hp, max: base.hp, t: 0, a: 0, b: 0, cool: 0, worth: base.worth, wave: -1 });
+    say(s, "split", f.x, f.y);
   }
 }
 
@@ -766,14 +904,16 @@ function collect(s: SkyfireState, d: Drop, p: Pilot, seat: number) {
 // ---- The view ------------------------------------------------------------------------------------
 
 const BOSS_NAMES = ["Thunderhead", "Ironclad", "Nightglass", "Red Comet", "Leviathan"];
-const FOE_TONE: Record<FoeKind, string> = { drone: "red", dart: "orange", gunship: "purple", spinner: "teal", carrier: "grey", boss: "crimson" };
+const FOE_TONE: Record<FoeKind, string> = { drone: "red", dart: "orange", gunship: "purple", spinner: "teal", carrier: "grey", boss: "crimson", seeker: "green", weaver: "blue", splitter: "pink", shard: "pink", well: "purple" };
 
 function view(s: SkyfireState): ArcadeView {
   const things: ArcadeThing[] = [];
   for (const d of s.drops) things.push({ id: d.id, kind: `drop:${d.kind}`, x: d.x, y: d.y, r: 150, tone: d.kind === "medal" ? "gold" : d.kind === "power" ? "red" : "green" });
   for (const f of s.foes) {
-    const moving = f.kind === "dart" && f.t > 46;
-    things.push({ id: f.id, kind: `foe:${f.kind}`, x: f.x, y: f.y, r: f.r, tone: FOE_TONE[f.kind], ...(f.max >= 200 ? { health: Math.max(0, Math.round((f.hp * 1000) / f.max)) } : {}), ...(moving ? { angle: headingOf(f.vx, f.vy) } : {}) });
+    const moving = (f.kind === "dart" && f.t > 46) || f.kind === "seeker" || f.kind === "shard";
+    // A well's reach is drawn only once it has stopped and is pulling.
+    const pulling = f.kind === "well" && f.y >= f.a && f.t <= 1000;
+    things.push({ id: f.id, kind: `foe:${f.kind}`, x: f.x, y: f.y, r: f.r, tone: FOE_TONE[f.kind], ...(f.max >= 200 ? { health: Math.max(0, Math.round((f.hp * 1000) / f.max)) } : {}), ...(moving ? { angle: headingOf(f.vx, f.kind === "dart" ? f.vy : Math.max(1, f.vy)) } : {}), ...(pulling ? { range: SKYFIRE_WELL_REACH } : {}) });
   }
   for (const shot of s.shots) things.push({ id: shot.id, kind: "shot", x: shot.x, y: shot.y, r: 70, tone: TONES[shot.seat % TONES.length]!, seat: shot.seat });
   s.pilots.forEach((p, seat) => {
@@ -843,8 +983,10 @@ function bot(s: SkyfireState, seat: number, style: PlayStyle, rand: () => number
   for (const f of s.foes) {
     if (Math.abs(f.x - p.x) >= reach + f.r || Math.abs(f.y - p.y) >= reach + f.r + 600) continue;
     const diving = f.kind === "dart" && f.t > 46;
-    const falling = f.kind === "drone" || f.kind === "spinner";
-    threats.push({ x: f.x, y: f.y, vx: diving ? f.vx : 0, vy: diving || falling ? f.vy : 0, r: f.r });
+    const falling = f.kind === "drone" || f.kind === "spinner" || f.kind === "weaver" || f.kind === "splitter";
+    // A seeker and a shard are coming its way, and it knows it.
+    const hunting = f.kind === "seeker" || f.kind === "shard";
+    threats.push({ x: f.x, y: f.y, vx: diving || hunting ? f.vx : 0, vy: diving || falling || hunting ? f.vy : 0, r: f.r });
   }
 
   // Where it would like to be: under something to shoot, or on its way to something to pick up.
