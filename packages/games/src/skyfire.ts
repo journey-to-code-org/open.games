@@ -54,6 +54,73 @@ export interface SkyfireRules extends BaseRules {
   bulletSpeed: number;
   /** Extra ships at 300,000 points, at a million, and every million and a half after. */
   extends: boolean;
+  /** A mode of somebody's own: what comes down the field and how hard it is. Left off, the game is its own. */
+  tuning?: SkyfireTuning;
+}
+
+/** The foes a wave can bring (a boss comes by the clock, and a shard out of a splitter). */
+export const SKYFIRE_WAVE_FOES = ["drone", "dart", "gunship", "spinner", "carrier", "seeker", "splitter", "weaver", "well"] as const;
+export type SkyfireWaveFoe = (typeof SKYFIRE_WAVE_FOES)[number];
+
+/**
+ * What a mode of somebody's own may change. Everything is optional, and anything left off is as
+ * the game has it; percentages are of the game's own (100 changes nothing). `normalize` keeps each
+ * within its range, and leaves `tuning` off the rules altogether when there is nothing in it, so the
+ * game's own presets are the rules they always were.
+ */
+export interface SkyfireTuning {
+  /** For each foe a wave can bring: whether it comes at all, the first wave it may come on (1 to 30), and how often it is picked (10 to 500). */
+  foes?: Partial<Record<SkyfireWaveFoe, { on?: boolean; from?: number; often?: number }>>;
+  /** How much a wave brings (50 to 300). */
+  waveSize?: number;
+  /** How much a foe takes to bring down, the boss apart (25 to 400). */
+  toughness?: number;
+  /** How often they fire (50 to 250). The boss and the carrier keep their own beat. */
+  fireRate?: number;
+  /** How fast it gets harder, wave on wave (0 to 300): 0 is the first wave's pace for ever. */
+  ramp?: number;
+  /** A boss every this many waves (2 to 10), or 0 for never. */
+  bossEvery?: number;
+  /** How much the boss takes (25 to 400). */
+  bossHealth?: number;
+  /** How many seconds the boss stays before it leaves (20 to 180). */
+  bossStays?: number;
+  /** The guns a ship starts with (1 to 5). */
+  power?: number;
+  /** The crew's score for the first extra ship, in thousands (50 to 2,000). */
+  firstExtend?: number;
+}
+
+const TUNING_RANGES = { waveSize: [50, 300], toughness: [25, 400], fireRate: [50, 250], ramp: [0, 300], bossHealth: [25, 400], bossStays: [20, 180], power: [1, 5], firstExtend: [50, 2000] } as const;
+
+/** A tuning with every number whole and in range, and nothing in it that the game doesn't know; undefined when that leaves nothing. */
+export function skyfireTuning(given: unknown): SkyfireTuning | undefined {
+  if (!given || typeof given !== "object" || Array.isArray(given)) return undefined;
+  const g = given as Record<string, unknown>;
+  const out: SkyfireTuning = {};
+  const number = (value: unknown, low: number, high: number) => (typeof value === "number" && Number.isFinite(value) ? clamp(Math.round(value), low, high) : undefined);
+  if (g.foes && typeof g.foes === "object" && !Array.isArray(g.foes)) {
+    const foes: NonNullable<SkyfireTuning["foes"]> = {};
+    for (const kind of SKYFIRE_WAVE_FOES) {
+      const f = (g.foes as Record<string, unknown>)[kind];
+      if (!f || typeof f !== "object") continue;
+      const one = f as Record<string, unknown>;
+      const kept: { on?: boolean; from?: number; often?: number } = {};
+      if (typeof one.on === "boolean") kept.on = one.on;
+      const from = number(one.from, 1, 30);
+      if (from !== undefined) kept.from = from;
+      const often = number(one.often, 10, 500);
+      if (often !== undefined) kept.often = often;
+      if (Object.keys(kept).length) foes[kind] = kept;
+    }
+    if (Object.keys(foes).length) out.foes = foes;
+  }
+  for (const key of Object.keys(TUNING_RANGES) as (keyof typeof TUNING_RANGES)[]) {
+    const n = number(g[key], TUNING_RANGES[key][0], TUNING_RANGES[key][1]);
+    if (n !== undefined) out[key] = n;
+  }
+  if (typeof g.bossEvery === "number" && Number.isFinite(g.bossEvery)) out.bossEvery = Math.round(g.bossEvery) <= 0 ? 0 : clamp(Math.round(g.bossEvery), 2, 10);
+  return Object.keys(out).length ? out : undefined;
 }
 
 export const SKYFIRE_PRESETS: SkyfireRules[] = [
@@ -206,7 +273,16 @@ function safeInput(given: unknown): SkyfireInput {
 
 const startX = (seat: number, seats: number) => Math.round((W * (seat + 1)) / (seats + 1));
 const multiplier = (p: Pilot) => 1 + Math.min(15, Math.floor(p.chain / 6));
-const rank = (s: SkyfireState) => s.wave - 1;
+/** How far along the game is, for everything that gets harder: a wave a step, unless the mode says faster or slower. */
+const rank = (s: SkyfireState) => (s.rules.tuning?.ramp === undefined ? s.wave - 1 : Math.floor(((s.wave - 1) * s.rules.tuning.ramp) / 100));
+/** A boss every this many waves; 0 for never. */
+const bossEvery = (s: SkyfireState) => s.rules.tuning?.bossEvery ?? 5;
+const bossWave = (s: SkyfireState, wave = s.wave) => bossEvery(s) > 0 && wave > 0 && wave % bossEvery(s) === 0;
+/** How many bosses there have been by this wave, this one counted. */
+const bossCount = (s: SkyfireState) => (bossEvery(s) > 0 ? Math.floor(s.wave / bossEvery(s)) : 0);
+const bossStays = (s: SkyfireState) => RATE * (s.rules.tuning?.bossStays ?? 75);
+/** How long a foe waits before it fires again: the game's own, unless the mode has them fire more or less often. */
+const wait = (s: SkyfireState, ticks: number) => (s.rules.tuning?.fireRate === undefined ? ticks : Math.max(4, Math.round((ticks * 100) / s.rules.tuning.fireRate)));
 const crewScore = (s: SkyfireState) => s.pilots.reduce((sum, p) => sum + p.score, 0);
 const flying = (p: Pilot) => !p.out && p.down === 0;
 
@@ -300,28 +376,30 @@ function nextWave(s: SkyfireState) {
   const start = s.tick + 100;
   const queue: Spawn[] = [];
   const add = (at: number, kind: FoeKind, x: number, vx = 0, vy = 0, a = 0, b = 0) => queue.push({ at, kind, x: clamp(Math.round(x), 250, W - 250), vx: vx + 0, vy, a, b });
-  if (wave % 5 === 0) {
+  const mode = s.rules.tuning;
+  if (bossWave(s)) {
     s.banner = { text: "Warning", until: s.tick + 150 };
     add(start + 60, "boss", W / 2, 0, 22, 1500, 0);
-    s.waveDeadline = start + 60 + RATE * 80;
+    s.waveDeadline = start + 60 + bossStays(s) + RATE * 5;
   } else {
     s.banner = { text: `Wave ${wave}`, until: s.tick + 110 };
     let budget = 6 + wave * 3 + (s.seats - 1) * 3;
+    if (mode?.waveSize !== undefined) budget = Math.max(2, Math.round((budget * mode.waveSize) / 100));
     let at = start;
     const gap = () => pick(60, 105) - Math.min(45, wave * 3);
     while (budget > 0) {
-      const options: [cost: number, from: number, make: () => void][] = [
+      const options: [cost: number, from: number, make: () => void, kind?: SkyfireWaveFoe][] = [
         [2, 1, () => {
           // A column of drones, one behind the other, drifting towards the middle.
           const x = pick(700, W - 700);
           const drift = x < W / 2 ? pick(0, 5) : -pick(0, 5);
           for (let i = 0; i < 5; i++) add(at + i * 14, "drone", x, drift, 34, 0, 0);
-        }],
+        }, "drone"],
         [2, 1, () => {
           // A row of drones swaying from side to side.
           const n = pick(5, 7);
           for (let i = 0; i < n; i++) add(at + (i % 2) * 10, "drone", (W * (i + 1)) / (n + 1), 0, 24, 1, i % 2 ? 16 : -16);
-        }],
+        }, "drone"],
         [3, 1, () => {
           // Drones from both edges that dip and peel away across the field.
           const depth = pick(2200, 3600);
@@ -329,39 +407,52 @@ function nextWave(s: SkyfireState) {
             add(at + i * 16, "drone", 500, 6, 40, 2, depth);
             add(at + i * 16 + 8, "drone", W - 500, -6, 40, 2, -depth);
           }
-        }],
+        }, "drone"],
         [3, 2, () => {
           const n = pick(3, 4) + Math.min(3, Math.floor(wave / 6));
           for (let i = 0; i < n; i++) add(at + i * 22, "dart", pick(500, W - 500));
-        }],
+        }, "dart"],
         [4, 3, () => {
           const n = wave >= 9 ? 2 : 1;
           for (let i = 0; i < n; i++) add(at + i * 30, "gunship", n === 1 ? pick(1200, W - 1200) : i ? W - 1400 : 1400, 0, 30, pick(1200, 2400), rand() < 0.5 ? 8 : -8);
-        }],
+        }, "gunship"],
         [4, 4, () => {
           const n = wave >= 11 ? 2 : 1;
           for (let i = 0; i < n; i++) add(at + i * 40, "spinner", pick(900, W - 900), 0, 10, pick(0, 35999), 0);
-        }],
-        [9, 7, () => add(at, "carrier", pick(1800, W - 1800), 0, 20, 1500, rand() < 0.5 ? 5 : -5)],
+        }, "spinner"],
+        [9, 7, () => add(at, "carrier", pick(1800, W - 1800), 0, 20, 1500, rand() < 0.5 ? 5 : -5), "carrier"],
         [3, 3, () => {
           // Seekers, spread across the top: each slides towards whoever is nearest as it falls.
           const n = 4 + Math.min(3, Math.floor(wave / 5));
           for (let i = 0; i < n; i++) add(at + i * 12, "seeker", (W * (i + 1)) / (n + 1) + pick(-200, 200), 0, 30);
-        }],
+        }, "seeker"],
         [4, 4, () => {
           const n = wave >= 12 ? 2 : 1;
           for (let i = 0; i < n; i++) add(at + i * 50, "splitter", n === 1 ? pick(1000, W - 1000) : i ? W - 1500 : 1500, 0, 16);
-        }],
+        }, "splitter"],
         [3, 5, () => {
           // Weavers: they step out of the way of what you fire, until they are out of breath.
           const n = 2 + Math.min(2, Math.floor(wave / 8));
           for (let i = 0; i < n; i++) add(at + i * 26, "weaver", pick(700, W - 700), 0, 22, WEAVER_WIND, 0);
-        }],
+        }, "weaver"],
         // One well a wave is plenty.
-        ...(queue.some((q) => q.kind === "well") ? [] : ([[6, 6, () => add(at, "well", pick(1500, W - 1500), 0, 24, pick(1500, 2500), 0)]] as [number, number, () => void][])),
+        ...(queue.some((q) => q.kind === "well") ? [] : ([[6, 6, () => add(at, "well", pick(1500, W - 1500), 0, 24, pick(1500, 2500), 0), "well"]] as [number, number, () => void, SkyfireWaveFoe][])),
       ];
-      const open = options.filter(([cost, from]) => from <= wave && cost <= budget + 1);
-      const [cost, , make] = open[Math.floor(rand() * open.length)] ?? options[0]!;
+      let chosen: (typeof options)[number] | undefined;
+      if (!mode?.foes) {
+        const open = options.filter(([cost, from]) => from <= wave && cost <= budget + 1);
+        chosen = open[Math.floor(rand() * open.length)];
+      } else {
+        // A mode of somebody's own: only the foes it has switched on, from the wave it says, as often as it says.
+        const said = (kind?: SkyfireWaveFoe) => (kind ? mode.foes?.[kind] : undefined);
+        const open = options.filter(([cost, from, , kind]) => said(kind)?.on !== false && (said(kind)?.from ?? from) <= wave && cost <= budget + 1);
+        const total = open.reduce((sum, [, , , kind]) => sum + (said(kind)?.often ?? 100), 0);
+        let roll = Math.floor(rand() * total);
+        chosen = open.find(([, , , kind]) => (roll -= said(kind)?.often ?? 100) < 0);
+        // Everything switched off, or nothing due yet: the wave is over, and the next one comes.
+        if (!chosen) break;
+      }
+      const [cost, , make] = chosen ?? options[0]!;
       make();
       budget -= cost;
       at += gap();
@@ -376,8 +467,8 @@ function spawn(s: SkyfireState, sp: Spawn) {
   if (s.foes.length >= MAX_FOES) return;
   const base = FOES[sp.kind];
   let hp = base.hp;
-  if (sp.kind === "boss") hp = Math.round((base.hp + 9000 * (s.wave / 5 - 1)) * (10 + 6 * (s.seats - 1))) / 10;
-  else hp = Math.round((hp * (100 + 6 * rank(s)) * (100 + 50 * (s.seats - 1))) / 10000);
+  if (sp.kind === "boss") hp = (Math.round((base.hp + 9000 * Math.max(0, bossCount(s) - 1)) * (10 + 6 * (s.seats - 1))) / 10) * ((s.rules.tuning?.bossHealth ?? 100) / 100);
+  else hp = Math.round((hp * (100 + 6 * rank(s)) * (100 + 50 * (s.seats - 1))) / 10000) * ((s.rules.tuning?.toughness ?? 100) / 100);
   hp = Math.max(1, Math.round(hp));
   const rand = nextRandom(s);
   s.foes.push({ id: s.nextId++, kind: sp.kind, x: sp.x, y: -base.r, vx: sp.vx, vy: sp.vy, r: base.r, hp, max: hp, t: 0, a: sp.a, b: sp.b, cool: 30 + Math.floor(rand() * 90), worth: base.worth, wave: s.wave });
@@ -404,7 +495,7 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
       f.y += f.vy;
       if (--f.cool <= 0 && onField) {
         fireFan(s, f.x, f.y, r >= 12 ? 3 : 1, 900, bulletSpeed(s, 38), "pink");
-        f.cool = Math.max(38, 130 - r * 6) + ((f.id * 37) % 40);
+        f.cool = wait(s, Math.max(38, 130 - r * 6) + ((f.id * 37) % 40));
       }
       break;
     }
@@ -428,7 +519,7 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
         if (f.x < 500 || f.x > W - 500) f.b = -f.b;
         if (--f.cool <= 0) {
           fireFan(s, f.x, f.y + 200, r >= 10 ? 7 : r >= 4 ? 5 : 3, 1200, bulletSpeed(s, 42), "pink", 80);
-          f.cool = Math.max(34, 84 - r * 2);
+          f.cool = wait(s, Math.max(34, 84 - r * 2));
         }
       }
       break;
@@ -438,7 +529,7 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
       if (--f.cool <= 0 && f.y > 100 && f.y < 6200) {
         fireRing(s, f.x, f.y, 8 + Math.min(10, r), f.a, bulletSpeed(s, 27), "blue");
         f.a = (f.a + 1700) % 36000;
-        f.cool = Math.max(16, 26 - (r >> 2));
+        f.cool = wait(s, Math.max(16, 26 - (r >> 2)));
       }
       break;
     }
@@ -461,7 +552,7 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
       break;
     }
     case "boss": {
-      if (f.t > RATE * 75) {
+      if (f.t > bossStays(s)) {
         // Out of time: it leaves, and takes its reward with it.
         f.y -= 30;
         break;
@@ -474,7 +565,7 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
       f.x += f.b;
       if (f.x < 1400 || f.x > W - 1400) f.b = -f.b;
       const left = (f.hp * 3) / f.max;
-      const loop = Math.max(0, Math.floor(s.wave / 5) - 1);
+      const loop = Math.max(0, bossCount(s) - 1);
       const mouth = f.y + 350;
       if (left > 2) {
         if (f.t % 44 === 0) fireFan(s, f.x, mouth, 5 + Math.min(4, loop * 2), 1100, bulletSpeed(s, 36), "pink", 80);
@@ -533,7 +624,7 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
       f.y += f.vy;
       if (--f.cool <= 0 && onField) {
         fireFan(s, f.x, f.y, 1, 0, bulletSpeed(s, 40), "pink");
-        f.cool = Math.max(60, 150 - r * 5);
+        f.cool = wait(s, Math.max(60, 150 - r * 5));
       }
       break;
     }
@@ -542,7 +633,7 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
       f.y += f.vy;
       if (r >= 5 && --f.cool <= 0 && onField) {
         fireRing(s, f.x, f.y, 6, (f.t * 41) % 36000, bulletSpeed(s, 26), "blue");
-        f.cool = 130;
+        f.cool = wait(s, 130);
       }
       break;
     }
@@ -574,7 +665,7 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
         if (--f.cool <= 0) {
           const count = 16 + Math.min(8, r);
           fireRing(s, f.x, f.y, count, (f.t * 73) % 36000, bulletSpeed(s, 22), "blue", (f.t / 7) % count | 0, 3);
-          f.cool = Math.max(70, 120 - r * 2);
+          f.cool = wait(s, Math.max(70, 120 - r * 2));
         }
       }
       break;
@@ -635,7 +726,7 @@ function kill(s: SkyfireState, f: Foe, seat: number) {
   p.chain++;
   p.chainTimer = CHAIN_TICKS;
   p.kills++;
-  const worth = f.kind === "boss" ? f.worth * Math.floor(s.wave / 5) : f.worth;
+  const worth = f.kind === "boss" ? f.worth * Math.max(1, bossCount(s)) : f.worth;
   const gain = worth * multiplier(p);
   p.score += gain;
   if (f.wave === s.wave) s.waveKilled++;
@@ -943,8 +1034,8 @@ function view(s: SkyfireState): ArcadeView {
       ],
     })),
     score: crewScore(s),
-    stage: s.wave % 5 === 0 && s.wave > 0 ? `Wave ${s.wave} · Boss` : `Wave ${Math.max(1, s.wave)}`,
-    ...(boss ? { boss: { name: BOSS_NAMES[(Math.floor(s.wave / 5) - 1) % BOSS_NAMES.length]!, health: Math.max(0, Math.round((boss.hp * 1000) / boss.max)) } } : {}),
+    stage: bossWave(s) ? `Wave ${s.wave} · Boss` : `Wave ${Math.max(1, s.wave)}`,
+    ...(boss ? { boss: { name: BOSS_NAMES[Math.max(0, bossCount(s) - 1) % BOSS_NAMES.length]!, health: Math.max(0, Math.round((boss.hp * 1000) / boss.max)) } } : {}),
     ...(s.banner ? { banner: s.banner.text } : {}),
     events: s.events,
     over: s.phase === "over",
@@ -1056,7 +1147,7 @@ function summary(s: SkyfireState): ArcadeSummary {
   return {
     game: "skyfire",
     rules: s.rules.name,
-    phase: s.phase === "over" ? "over" : s.wave % 5 === 0 && s.wave > 0 ? "boss" : "wave",
+    phase: s.phase === "over" ? "over" : bossWave(s) ? "boss" : "wave",
     over: s.phase === "over",
     seats: s.seats,
     ticks: s.tick,
@@ -1072,7 +1163,7 @@ function normalize(rules: unknown): SkyfireRules {
   const given = (rules && typeof rules === "object" ? rules : {}) as Partial<SkyfireRules>;
   const preset = SKYFIRE_PRESETS.find((p) => p.id === given.id) ?? base;
   const number = (value: unknown, fallback: number, low: number, high: number) => (typeof value === "number" && Number.isFinite(value) ? clamp(Math.round(value), low, high) : fallback);
-  return {
+  const made: SkyfireRules = {
     id: typeof given.id === "string" ? given.id : preset.id,
     name: typeof given.name === "string" && given.name ? given.name : preset.name,
     lives: number(given.lives, preset.lives, 1, MAX_LIVES),
@@ -1080,6 +1171,12 @@ function normalize(rules: unknown): SkyfireRules {
     bulletSpeed: number(given.bulletSpeed, preset.bulletSpeed, 60, 150),
     extends: typeof given.extends === "boolean" ? given.extends : preset.extends,
   };
+  // A mode of somebody's own rides along, cleaned; with none, the rules have no such field at all.
+  const tuning = skyfireTuning(given.tuning);
+  if (!tuning) return made;
+  // And it never passes for one of the game's own: a score under it is not a score under "Arcade".
+  const taken = SKYFIRE_PRESETS.some((p) => p.name === made.name || p.id === made.id);
+  return { ...made, ...(taken ? { id: "custom", name: "Custom" } : {}), tuning };
 }
 
 export const skyfire: ArcadeGame<SkyfireRules, SkyfireState, SkyfireInput> = {
@@ -1104,6 +1201,7 @@ export const skyfire: ArcadeGame<SkyfireRules, SkyfireState, SkyfireInput> = {
     if (!Number.isInteger(rules.lives) || rules.lives < 1 || rules.lives > MAX_LIVES) problems.push(`Ships must be between 1 and ${MAX_LIVES}.`);
     if (!Number.isInteger(rules.bombs) || rules.bombs < 0 || rules.bombs > MAX_BOMBS) problems.push(`Bombs must be between 0 and ${MAX_BOMBS}.`);
     if (!Number.isInteger(rules.bulletSpeed) || rules.bulletSpeed < 60 || rules.bulletSpeed > 150) problems.push("Bullet speed must be between 60% and 150%.");
+    if (rules.tuning !== undefined && JSON.stringify(skyfireTuning(rules.tuning)) !== JSON.stringify(rules.tuning)) problems.push("This mode asks for something the game can't do.");
     return problems;
   },
   describe(rules) {
@@ -1112,8 +1210,9 @@ export const skyfire: ArcadeGame<SkyfireRules, SkyfireState, SkyfireInput> = {
       rules.bulletSpeed === 100 ? "Bullets fly at their usual speed." : `Bullets fly at ${rules.bulletSpeed}% of their usual speed.`,
       "Kills in a chain raise your multiplier, up to ×16. Being hit, or leaving it too long between kills, puts it back to ×1.",
       "Each medal is worth more than the last, up to 10,000. Let one fall and the next is worth 100 again.",
-      "A wave with nothing left and nothing escaped pays a bonus. Every fifth wave is a boss.",
-      rules.extends ? "An extra ship at 300,000 points, at a million, and every million and a half after." : "No extra ships.",
+      rules.tuning?.bossEvery === 0 ? "A wave with nothing left and nothing escaped pays a bonus. There is no boss." : `A wave with nothing left and nothing escaped pays a bonus. ${rules.tuning?.bossEvery ? `A boss every ${rules.tuning.bossEvery} waves.` : "Every fifth wave is a boss."}`,
+      rules.extends ? (rules.tuning?.firstExtend ? `An extra ship at ${points(rules.tuning.firstExtend * 1000)} points, and more after.` : "An extra ship at 300,000 points, at a million, and every million and a half after.") : "No extra ships.",
+      ...(rules.tuning ? ["This is a mode of the house's own: what comes down the field, and how hard, are not the game's usual."] : []),
     ];
   },
   controls: [
@@ -1139,14 +1238,14 @@ export const skyfire: ArcadeGame<SkyfireRules, SkyfireState, SkyfireInput> = {
       waveSpawned: 0,
       waveKilled: 0,
       waveEscaped: 0,
-      pilots: Array.from({ length: count }, (_, seat) => ({ x: startX(seat, count), y: HOME_Y, lives: rules.lives, bombs: rules.bombs, power: 1, ghost: 90, down: 0, out: false, cool: 0, bombing: 0, bombHeld: false, score: 0, chain: 0, chainTimer: 0, kills: 0, grazes: 0 })),
+      pilots: Array.from({ length: count }, (_, seat) => ({ x: startX(seat, count), y: HOME_Y, lives: rules.lives, bombs: rules.bombs, power: clamp(rules.tuning?.power ?? 1, 1, MAX_POWER), ghost: 90, down: 0, out: false, cool: 0, bombing: 0, bombHeld: false, score: 0, chain: 0, chainTimer: 0, kills: 0, grazes: 0 })),
       shots: [],
       foes: [],
       bullets: [],
       drops: [],
       nextId: 1,
       medal: 0,
-      nextExtend: 300_000,
+      nextExtend: (rules.tuning?.firstExtend ?? 300) * 1000,
       banner: null,
       events: [],
     };
