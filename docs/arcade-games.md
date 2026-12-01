@@ -61,6 +61,13 @@ An `ArcadeView` is one shape for every arcade game, the way a `KitView` is for c
 
 The first arcade game, `skyfire` in code (its first name, which its id, file and exports keep): a shoot-'em-up for one to four pilots (`packages/games/src/skyfire.ts`). Waves come down a field 6000 units wide and 8000 tall, a boss every fifth, harder every wave, with no end. The score is what you play for: kills in a chain raise a multiplier up to ×16; grazing a bullet scores and keeps the chain alive; each medal picked up is worth more than the last until one is dropped; a wave with nothing left and nothing escaped pays a bonus. An input is `{ dx, dy, fire, bomb }`: how far to move this tick (up to `SKYFIRE_SPEED`), whether the guns are firing, and a bomb on the tick `bomb` turns true. Presets: Arcade, Cadet, Ace and One ship.
 
+What comes down the field, as `foe:<kind>` things: `drone`, `dart` (it stops, then dives at whoever is nearest, with a `dive` event), `gunship`, `spinner`, `carrier` and, every fifth wave, `boss`. Four more come at you instead of keeping to a lane, from the third wave on:
+
+- `seeker`: slides towards the nearest ship as it falls, and can't turn back once it is past. It has an `angle`.
+- `weaver` (from wave 5): steps out of the way of what is fired at it, the same way until it is clear, for as long as its breath lasts; at the edge of the field it has nowhere to go.
+- `splitter` (from wave 4): breaks into three `shard`s when it goes (a `split` event), which are thrown up and out and then come down fast. Shards don't count for or against a perfect wave.
+- `well` (from wave 6, one a wave at most): stops, and pulls every ship within `SKYFIRE_WELL_REACH` towards it, harder the closer the ship is and never as hard as a ship can fly; its thing has a `range` while it is pulling. When it goes it takes the bullets round it with it (an `implode` event, with `fizz` for each).
+
 ## Tower of Ryan
 
 The second, `bulwark` in code (its first name, kept the same way): a tower defence for one to four players (`packages/games/src/bulwark.ts`). A road winds down a grid of 12 by 16 cells, a different one for every seed. Waves walk it on a clock, tougher each time, with a boss every tenth, and whatever reaches the bottom costs a life. Five towers (Dart, Mortar, Frost, Tesla, Sniper), each with two upgrades, are built beside the road from one bank that everyone shares. Sending the next wave early pays gold and points; gold left in the bank earns interest. Presets: Standard, Gentle, Grim and Last gate.
