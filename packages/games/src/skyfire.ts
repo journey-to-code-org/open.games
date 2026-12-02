@@ -61,6 +61,13 @@ export interface SkyfireRules extends BaseRules {
 /** The foes a wave can bring (a boss comes by the clock, and a shard out of a splitter). */
 export const SKYFIRE_WAVE_FOES = ["drone", "dart", "gunship", "spinner", "carrier", "seeker", "splitter", "weaver", "well"] as const;
 export type SkyfireWaveFoe = (typeof SKYFIRE_WAVE_FOES)[number];
+/**
+ * What a stage throws in on top of its waves, one to a stage: traffic across the field, a skimmer
+ * dripping sludge, a canister that goes off when it is shot, and a wall of fire with a way through.
+ * A stage is five waves; the fifth stage has all four, and then it is the first again.
+ */
+export const SKYFIRE_HAZARDS = ["commuter", "skimmer", "canister", "firewall"] as const;
+export const SKYFIRE_STAGE_WAVES = 5;
 
 /**
  * What a mode of somebody's own may change. Everything is optional, and anything left off is as
@@ -89,9 +96,11 @@ export interface SkyfireTuning {
   power?: number;
   /** The crew's score for the first extra ship, in thousands (50 to 2,000). */
   firstExtend?: number;
+  /** How often a stage's hazard comes (0 to 300): 0 is never. */
+  hazards?: number;
 }
 
-const TUNING_RANGES = { waveSize: [50, 300], toughness: [25, 400], fireRate: [50, 250], ramp: [0, 300], bossHealth: [25, 400], bossStays: [20, 180], power: [1, 5], firstExtend: [50, 2000] } as const;
+const TUNING_RANGES = { waveSize: [50, 300], toughness: [25, 400], fireRate: [50, 250], ramp: [0, 300], bossHealth: [25, 400], bossStays: [20, 180], power: [1, 5], firstExtend: [50, 2000], hazards: [0, 300] } as const;
 
 /** A tuning with every number whole and in range, and nothing in it that the game doesn't know; undefined when that leaves nothing. */
 export function skyfireTuning(given: unknown): SkyfireTuning | undefined {
@@ -140,8 +149,9 @@ export interface SkyfireInput {
   bomb: boolean;
 }
 
-type FoeKind = "drone" | "dart" | "gunship" | "spinner" | "carrier" | "boss" | "seeker" | "weaver" | "splitter" | "shard" | "well";
-type DropKind = "power" | "bomb" | "medal";
+type HazardKind = (typeof SKYFIRE_HAZARDS)[number];
+type FoeKind = "drone" | "dart" | "gunship" | "spinner" | "carrier" | "boss" | "seeker" | "weaver" | "splitter" | "shard" | "well" | HazardKind;
+type DropKind = "power" | "bomb" | "medal" | "tape" | "shield";
 
 interface Pilot {
   x: number;
@@ -165,6 +175,8 @@ interface Pilot {
   chainTimer: number;
   kills: number;
   grazes: number;
+  /** An umbrella up: the next thing that would cost the ship takes the umbrella instead. */
+  shield?: boolean;
 }
 interface Shot {
   id: number;
@@ -248,6 +260,8 @@ export interface SkyfireState {
   medal: number;
   /** The crew's score at which the next extra ship comes. */
   nextExtend: number;
+  /** The tick the stage's next hazard is due, or 0 for none this wave. */
+  hazardAt?: number;
   banner: { text: string; until: number } | null;
   events: ArcadeEvent[];
 }
@@ -353,7 +367,17 @@ const FOES: Record<FoeKind, { r: number; hp: number; worth: number }> = {
   splitter: { r: 300, hp: 260, worth: 500 },
   shard: { r: 130, hp: 20, worth: 100 },
   well: { r: 380, hp: 1400, worth: 1500 },
+  // What a stage throws in. Nothing brings the wall of fire down: its hit points are never taken.
+  commuter: { r: 200, hp: 30, worth: 150 },
+  skimmer: { r: 260, hp: 220, worth: 500 },
+  canister: { r: 210, hp: 40, worth: 300 },
+  firewall: { r: 320, hp: 1, worth: 0 },
 };
+const HAZARD_GAP = 420;
+/** A wall of fire is this many pieces across, with a way through this many wide. */
+const WALL_SLOTS = 10;
+const WALL_GAP = 3;
+const isHazard = (kind: FoeKind): kind is HazardKind => (SKYFIRE_HAZARDS as readonly string[]).includes(kind);
 /** How far a well reaches, and how far round it its going takes the bullets with it. */
 export const SKYFIRE_WELL_REACH = 2600;
 const WELL_SWALLOWS = 1700;
@@ -370,6 +394,8 @@ function nextWave(s: SkyfireState) {
     say(s, "perfect", W / 2, H / 2, { amount: bonus, text: `Perfect wave +${points(bonus)}` });
   }
   s.wave++;
+  // The stage's hazard: not on the first wave of all, and not with a boss.
+  s.hazardAt = s.wave >= 2 && !bossWave(s) && (s.rules.tuning?.hazards ?? 100) > 0 ? s.tick + 260 : 0;
   s.waveSpawned = s.waveKilled = s.waveEscaped = 0;
   s.clearedAt = 0;
   const wave = s.wave;
@@ -474,6 +500,42 @@ function spawn(s: SkyfireState, sp: Spawn) {
   s.foes.push({ id: s.nextId++, kind: sp.kind, x: sp.x, y: -base.r, vx: sp.vx, vy: sp.vy, r: base.r, hp, max: hp, t: 0, a: sp.a, b: sp.b, cool: 30 + Math.floor(rand() * 90), worth: base.worth, wave: s.wave });
   s.waveSpawned++;
   if (sp.kind === "boss") say(s, "boss", sp.x, 0);
+}
+
+/** The stage's hazard comes on. It is no part of the wave: it doesn't count towards a perfect one, and the next wave doesn't wait for it. */
+function hazard(s: SkyfireState) {
+  const rand = nextRandom(s);
+  const pick = (low: number, high: number) => low + Math.floor(rand() * (high - low + 1));
+  const stage = Math.floor((s.wave - 1) / SKYFIRE_STAGE_WAVES) % (SKYFIRE_HAZARDS.length + 1);
+  const kind = SKYFIRE_HAZARDS[stage] ?? SKYFIRE_HAZARDS[pick(0, SKYFIRE_HAZARDS.length - 1)]!;
+  const r = rank(s);
+  const put = (x: number, y: number, vx: number, vy: number, a = 0) => {
+    if (s.foes.length >= MAX_FOES) return;
+    const base = FOES[kind];
+    const hp = kind === "firewall" ? base.hp : Math.max(1, Math.round((base.hp * (100 + 6 * r) * (s.rules.tuning?.toughness ?? 100)) / 10000));
+    s.foes.push({ id: s.nextId++, kind, x, y, vx: vx + 0, vy, r: base.r, hp, max: hp, t: 0, a, b: 0, cool: 40, worth: base.worth, wave: -1 });
+  };
+  let x = W / 2;
+  let y = 0;
+  if (kind === "commuter") {
+    // Three in a lane, nose to tail, straight across.
+    const fromLeft = rand() < 0.5;
+    const speed = 30 + Math.min(14, r);
+    y = pick(1400, 4800);
+    x = fromLeft ? 0 : W;
+    for (let i = 0; i < 3; i++) put(fromLeft ? -300 - i * 700 : W + 300 + i * 700, y, fromLeft ? speed : -speed, 0);
+  } else if (kind === "skimmer") {
+    x = pick(900, W - 900);
+    put(x, -FOES.skimmer.r, rand() < 0.5 ? 12 : -12, 14, pick(1300, 2200));
+  } else if (kind === "canister") {
+    for (let i = 0; i < 2; i++) put((x = pick(500, W - 500)), -FOES.canister.r - i * 500, pick(-5, 5), 15 + Math.min(8, r >> 1));
+  } else {
+    const open = pick(0, WALL_SLOTS - WALL_GAP);
+    const wide = W / WALL_SLOTS;
+    x = Math.round((open + WALL_GAP / 2) * wide);
+    for (let slot = 0; slot < WALL_SLOTS; slot++) if (slot < open || slot >= open + WALL_GAP) put(Math.round((slot + 0.5) * wide), -FOES.firewall.r, 0, 14, x);
+  }
+  say(s, "hazard", x, y, { text: kind });
 }
 
 // ---- Foes ----------------------------------------------------------------------------------------
@@ -670,6 +732,31 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
       }
       break;
     }
+    case "commuter":
+      // Straight across, and off the other side.
+      f.x += f.vx;
+      return f.vx > 0 ? f.x < W + 500 : f.x > -500;
+    case "skimmer": {
+      if (f.t > 620) f.y -= 18;
+      else if (f.y < f.a) f.y += f.vy;
+      else {
+        // Side to side, dripping: what it drips falls slowly, straight down.
+        f.x += f.vx;
+        if (f.x < 500 || f.x > W - 500) f.vx = -f.vx;
+        if (--f.cool <= 0) {
+          addBullet(s, f.x, f.y + f.r, 0, bulletSpeed(s, 20), "green", 95);
+          f.cool = wait(s, Math.max(16, 30 - r));
+        }
+      }
+      return f.y > -f.r - 100;
+    }
+    case "canister":
+      f.x = clamp(f.x + f.vx, 250, W - 250);
+      f.y += f.vy;
+      break;
+    case "firewall":
+      f.y += f.vy;
+      break;
   }
   return f.y < H + 700 && f.y > -1400 && f.x > -900 && f.x < W + 900;
 }
@@ -694,12 +781,14 @@ function dropFrom(s: SkyfireState, f: Foe) {
       put("power", 300);
       put("bomb", 300);
       for (let i = 0; i < 5; i++) put("medal", 1000);
+      if (rand() < 0.3) put("shield", 300);
       break;
     case "boss":
       put("power", 500);
       put("power", 500);
       put("bomb", 500);
       for (let i = 0; i < 10; i++) put("medal", 1800);
+      put("tape", 500);
       break;
     case "seeker":
     case "shard":
@@ -717,6 +806,18 @@ function dropFrom(s: SkyfireState, f: Foe) {
       put("power", 300);
       if (rand() < 0.3) put("bomb", 300);
       for (let i = 0; i < 4; i++) put("medal", 900);
+      if (rand() < 0.25) put("shield", 300);
+      break;
+    case "commuter":
+      if (rand() < 0.3) put("medal", 0);
+      else if (rand() < 0.08) put("tape", 0);
+      break;
+    case "skimmer":
+      put("medal", 300);
+      put("medal", 300);
+      if (rand() < 0.35) put("shield", 0);
+      break;
+    case "canister":
       break;
   }
 }
@@ -738,6 +839,16 @@ function kill(s: SkyfireState, f: Foe, seat: number) {
     // Its bullets go with it.
     for (const b of s.bullets) say(s, "fizz", b.x, b.y);
     s.bullets = [];
+  }
+  if (f.kind === "canister") {
+    // It goes off: a ring of what was in it, and whatever is close by is caught in it too.
+    say(s, "burst", f.x, f.y, { seat, amount: 900 });
+    fireRing(s, f.x, f.y, 12, (f.id * 700) % 3000, bulletSpeed(s, 30), "orange");
+    for (const g of s.foes) {
+      if (g === f || g.hp <= 0 || g.kind === "firewall" || g.kind === "boss" || !touching(g.x, g.y, g.r, f.x, f.y, 900)) continue;
+      g.hp -= 80;
+      if (g.hp <= 0) kill(s, g, seat);
+    }
   }
   if (f.kind === "well") {
     // A well takes the bullets round it with it as it goes: it is worth going for.
@@ -767,7 +878,17 @@ const GUNS: [offset: number, vx: number][][] = [
   [[-190, 0], [-65, 0], [65, 0], [190, 0], [-210, -24], [210, 24], [-230, -52], [230, 52]],
 ];
 
+/** An umbrella takes what would have cost the ship, once: true when there was one to take it. */
+function umbrella(s: SkyfireState, p: Pilot, seat: number): boolean {
+  if (!p.shield) return false;
+  p.shield = false;
+  p.ghost = 90;
+  say(s, "shield-down", p.x, p.y, { seat, text: "Umbrella gone" });
+  return true;
+}
+
 function loseShip(s: SkyfireState, p: Pilot, seat: number) {
+  p.shield = false;
   p.lives--;
   p.chain = 0;
   p.chainTimer = 0;
@@ -833,8 +954,13 @@ function step(s: SkyfireState, inputs: readonly (SkyfireInput | null | undefined
   while (s.queue.length && s.queue[0]!.at <= s.tick) spawn(s, s.queue.shift()!);
   if (s.wave === 0) nextWave(s);
   else if (!s.queue.length) {
-    if (!s.foes.length && !s.clearedAt) s.clearedAt = s.tick;
+    if (!s.foes.some((f) => !isHazard(f.kind)) && !s.clearedAt) s.clearedAt = s.tick;
     if ((s.clearedAt && s.tick - s.clearedAt >= 70) || s.tick > s.waveDeadline) nextWave(s);
+  }
+
+  if (s.hazardAt && s.tick >= s.hazardAt) {
+    hazard(s);
+    s.hazardAt = s.tick + Math.round((HAZARD_GAP * 100) / (s.rules.tuning?.hazards ?? 100));
   }
 
   // Foes.
@@ -847,7 +973,7 @@ function step(s: SkyfireState, inputs: readonly (SkyfireInput | null | undefined
   if (bombing >= 0) {
     // What a bomb finishes off belongs to whoever set it off.
     for (const f of s.foes) {
-      if (f.hp <= 0 || f.y <= -f.r) continue;
+      if (f.hp <= 0 || f.y <= -f.r || f.kind === "firewall") continue;
       f.hp -= f.kind === "boss" ? 14 : 9;
       if (f.hp <= 0) kill(s, f, bombing);
     }
@@ -862,6 +988,11 @@ function step(s: SkyfireState, inputs: readonly (SkyfireInput | null | undefined
       if (f.hp <= 0 || f.y < -f.r / 2) continue;
       // A shot is long: it covers the ground it flew over this tick.
       if (Math.abs(shot.x - f.x) <= f.r + 70 && shot.y <= f.y + f.r + 70 && shot.y + 190 >= f.y - f.r - 70) {
+        if (f.kind === "firewall") {
+          // Nothing gets through a wall of fire, and nothing brings it down.
+          if ((shot.id & 3) === 0) say(s, "hit", shot.x, f.y + f.r);
+          return false;
+        }
         f.hp -= shot.dmg;
         s.pilots[shot.seat]!.score += 10;
         if (f.hp <= 0) kill(s, f, shot.seat);
@@ -886,7 +1017,7 @@ function step(s: SkyfireState, inputs: readonly (SkyfireInput | null | undefined
       const p = s.pilots[seat]!;
       if (!flying(p) || !touching(b.x, b.y, b.r, p.x, p.y, GRAZE)) continue;
       if (p.ghost === 0 && touching(b.x, b.y, b.r, p.x, p.y, CORE)) {
-        loseShip(s, p, seat);
+        if (!umbrella(s, p, seat)) loseShip(s, p, seat);
         return false;
       }
       if (!(b.grazed & (1 << seat))) {
@@ -904,8 +1035,8 @@ function step(s: SkyfireState, inputs: readonly (SkyfireInput | null | undefined
   s.pilots.forEach((p, seat) => {
     if (!flying(p) || p.ghost > 0) return;
     for (const f of s.foes) {
-      if (touching(f.x, f.y, Math.round(f.r * 0.7), p.x, p.y, CORE)) {
-        loseShip(s, p, seat);
+      if (touching(f.x, f.y, f.kind === "firewall" ? f.r : Math.round(f.r * 0.7), p.x, p.y, CORE)) {
+        if (!umbrella(s, p, seat)) loseShip(s, p, seat);
         return;
       }
     }
@@ -983,6 +1114,23 @@ function collect(s: SkyfireState, d: Drop, p: Pilot, seat: number) {
       p.score += 2000;
       say(s, "power", d.x, d.y, { seat, amount: 2000, text: "+2,000" });
     }
+  } else if (d.kind === "tape") {
+    // Duct tape: a ship back, if one has been lost; points otherwise.
+    if (p.lives < Math.min(MAX_LIVES, s.rules.lives)) {
+      p.lives++;
+      say(s, "repair", d.x, d.y, { seat, text: "Patched up" });
+    } else {
+      p.score += 5000;
+      say(s, "repair", d.x, d.y, { seat, amount: 5000, text: "+5,000" });
+    }
+  } else if (d.kind === "shield") {
+    if (!p.shield) {
+      p.shield = true;
+      say(s, "shield", d.x, d.y, { seat, text: "Umbrella up" });
+    } else {
+      p.score += 2000;
+      say(s, "shield", d.x, d.y, { seat, amount: 2000, text: "+2,000" });
+    }
   } else if (p.bombs < MAX_BOMBS) {
     p.bombs++;
     say(s, "bomb-up", d.x, d.y, { seat, text: "Bomb" });
@@ -995,13 +1143,13 @@ function collect(s: SkyfireState, d: Drop, p: Pilot, seat: number) {
 // ---- The view ------------------------------------------------------------------------------------
 
 const BOSS_NAMES = ["Thunderhead", "Ironclad", "Nightglass", "Red Comet", "Leviathan"];
-const FOE_TONE: Record<FoeKind, string> = { drone: "red", dart: "orange", gunship: "purple", spinner: "teal", carrier: "grey", boss: "crimson", seeker: "green", weaver: "blue", splitter: "pink", shard: "pink", well: "purple" };
+const FOE_TONE: Record<FoeKind, string> = { drone: "red", dart: "orange", gunship: "purple", spinner: "teal", carrier: "grey", boss: "crimson", seeker: "green", weaver: "blue", splitter: "pink", shard: "pink", well: "purple", commuter: "gold", skimmer: "green", canister: "red", firewall: "crimson" };
 
 function view(s: SkyfireState): ArcadeView {
   const things: ArcadeThing[] = [];
-  for (const d of s.drops) things.push({ id: d.id, kind: `drop:${d.kind}`, x: d.x, y: d.y, r: 150, tone: d.kind === "medal" ? "gold" : d.kind === "power" ? "red" : "green" });
+  for (const d of s.drops) things.push({ id: d.id, kind: `drop:${d.kind}`, x: d.x, y: d.y, r: 150, tone: d.kind === "medal" ? "gold" : d.kind === "power" ? "red" : d.kind === "tape" ? "white" : d.kind === "shield" ? "teal" : "green" });
   for (const f of s.foes) {
-    const moving = (f.kind === "dart" && f.t > 46) || f.kind === "seeker" || f.kind === "shard";
+    const moving = (f.kind === "dart" && f.t > 46) || f.kind === "seeker" || f.kind === "shard" || f.kind === "commuter";
     // A well's reach is drawn only once it has stopped and is pulling.
     const pulling = f.kind === "well" && f.y >= f.a && f.t <= 1000;
     things.push({ id: f.id, kind: `foe:${f.kind}`, x: f.x, y: f.y, r: f.r, tone: FOE_TONE[f.kind], ...(f.max >= 200 ? { health: Math.max(0, Math.round((f.hp * 1000) / f.max)) } : {}), ...(moving ? { angle: headingOf(f.vx, f.kind === "dart" ? f.vy : Math.max(1, f.vy)) } : {}), ...(pulling ? { range: SKYFIRE_WELL_REACH } : {}) });
@@ -1010,6 +1158,7 @@ function view(s: SkyfireState): ArcadeView {
   s.pilots.forEach((p, seat) => {
     if (!flying(p)) return;
     things.push({ id: -1 - seat, kind: "ship", x: p.x, y: p.y, r: SHIP_R, core: CORE, tone: TONES[seat % TONES.length]!, seat, ...(p.ghost > 0 ? { ghost: true } : {}) });
+    if (p.shield) things.push({ id: -201 - seat, kind: "shield", x: p.x, y: p.y, r: 420, tone: "teal", seat });
     if (p.bombing > 0) things.push({ id: -101 - seat, kind: "blast", x: p.x, y: p.y, r: Math.round(((BOMB_TICKS - p.bombing + 1) * 9000) / BOMB_TICKS), tone: "white", seat });
   });
   for (const b of s.bullets) things.push({ id: b.id, kind: "bullet", x: b.x, y: b.y, r: b.r, tone: b.tone });
@@ -1076,7 +1225,7 @@ function bot(s: SkyfireState, seat: number, style: PlayStyle, rand: () => number
     const diving = f.kind === "dart" && f.t > 46;
     const falling = f.kind === "drone" || f.kind === "spinner" || f.kind === "weaver" || f.kind === "splitter";
     // A seeker and a shard are coming its way, and it knows it.
-    const hunting = f.kind === "seeker" || f.kind === "shard";
+    const hunting = f.kind === "seeker" || f.kind === "shard" || f.kind === "commuter" || f.kind === "canister" || f.kind === "firewall";
     threats.push({ x: f.x, y: f.y, vx: diving || hunting ? f.vx : 0, vy: diving || falling || hunting ? f.vy : 0, r: f.r });
   }
 
@@ -1085,11 +1234,14 @@ function bot(s: SkyfireState, seat: number, style: PlayStyle, rand: () => number
   let wantY = HOME_Y;
   let lowest = -Infinity;
   for (const f of s.foes) {
-    if (f.y > lowest && f.y < p.y - 300 && f.y > 0) {
+    if (f.kind !== "firewall" && f.kind !== "commuter" && f.y > lowest && f.y < p.y - 300 && f.y > 0) {
       lowest = f.y;
       wantX = f.x;
     }
   }
+  // A wall of fire coming: the way through it is the place to be, whatever else there is to shoot.
+  const wall = s.foes.find((f) => f.kind === "firewall" && f.y < p.y + f.r);
+  if (wall) wantX = wall.a;
   let nearDrop = 3000 * 3000;
   for (const d of s.drops) {
     const dist = (d.x - p.x) * (d.x - p.x) + (d.y - p.y) * (d.y - p.y);
