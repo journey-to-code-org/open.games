@@ -78,6 +78,27 @@ What comes down the field, as `foe:<kind>` things: `drone`, `dart` (it stops, th
 
 Two more things are dropped. `drop:tape` gives back a ship that has been lost (`repair`; 5,000 points to a ship that has lost none): every boss leaves one. `drop:shield` puts an umbrella up (`shield`): the next thing that would cost the ship takes the umbrella instead (`shield-down`). While it is up the view has a `shield` thing at the ship, with its seat. `tuning.hazards` (0 to 300) is how often hazards come, and 0 is never.
 
+**Twelve bosses (0.1.47).** A boss goes by the stage it ends (`SKYFIRE_BOSSES`, in the stages' order), and each fights in its own way. All of them are worse at two thirds and at one third of their health, and the later the boss the quicker its pace (the first works at three quarters of the written tempo, the last at about a third). A boss stays ninety seconds now (it was seventy-five), and takes 15,000 for the first and 3,000 more for each after.
+
+| Stage | Boss | How it fights |
+| --- | --- | --- |
+| 1 | The Micro-Manager | Ring after ring with a way through, never in the same place twice; memos aimed at you between |
+| 2 | King Fatberg | Follows you raining sludge, and every few seconds comes down the field after you and goes back |
+| 3 | The Inferno Compactor | Goes round and round with streams of fire turning against each other, and throws canisters |
+| 4 | Blue Screen Leviathan | Is somewhere else every couple of seconds; three heads spit in turn; columns come down with one lane left; walls of fire at the last |
+| 5 | The Eye of the Shitstorm | Sits in the middle and turns: arms of a spiral, more of them as it is hurt, the other way round in the middle third |
+| 6 | The Red-Eye | Goes over fast, end to end, dropping a line of bombs with one way through that moves each pass; has an escort of darts |
+| 7 | The Golden Bull | Lines up on you, stops, and charges the length of the field throwing bullets to both sides; a ring where it lands |
+| 8 | The Lawn Enforcer | Wide slow blades across the whole field, fast shots at you while you step between, and seekers |
+| 9 | The Fry Cook | Oil spits from anywhere near it in slow fat bursts; a rack of fries comes straight down where you stood |
+| 10 | The Final Audit | Mikey's own: hovers in a figure of eight, then either stamps (pulls up over you, comes down hard, ink goes out in a ring and takes the bullets round it) or purges (charges, then two beams scissor open and shut). Under 30% it is half as fast again and doesn't rest |
+| 11 | The One-Armed Bandit | Spins, and you get what comes up: a jackpot of rings, a hand of cards, or dice (canisters). Two at once at the last |
+| 12 | The Fan | Two spirals that never stop, walls with a way through, a stream at you, then seekers, then walls of fire |
+
+A boss says what it is doing with a `boss-pose` event: `text` is the pose (`blast`, `target`, `drill`, `vent`, `fire`, `dash`, `burst`, `storm`, `vortex`, `bank`, `charge`, `slam`, `flash`, `overdrive`, `jackpot`, `stamp`, `laser`) and `amount` the ticks it holds it. `f.cool` and `f.vx` are each boss's own to count with. What a foe sends on as it moves used to be lost with the tick's list of foes; it is kept now, so a carrier's darts do come out. A boss that throws canisters or walls throws the stage hazards' own (`putHazard`), so they are drawn as those are.
+
+**The last stage (0.1.47).** There are twelve stages (`SKYFIRE_STAGES`), and then the first again. The twelfth (waves 56 to 60, then 116 to 120, and so on) is not meant to be got through: everything there takes two and a half times as much, a wave is half as big again, it fires nearly twice as often and a third faster, any of the four hazards may come and they come more than twice as often, and its boss is The Fan, the worst of the twelve. A full-skill computer player started there with every gun is down within two waves.
+
 **A mode of somebody's own.** Shitstorm's rules can carry `tuning` (a `SkyfireTuning`): which foes a wave may bring, each with the wave it first comes on and how often it is picked; how much a wave brings; how much a foe takes; how often they fire; how fast it all gets harder; how often the boss comes (or never), how much it takes and how long it stays; the guns a ship starts with; and the score for the first extra ship. Everything is optional and a percentage is of the game's own. `normalize` keeps each number whole and in range, drops what the game doesn't know, leaves `tuning` off altogether when nothing is left (so the game's own presets are byte for byte the rules they were, and play tick for tick as they did), and renames a tuned set of rules that calls itself one of the game's own to "Custom". `skyfireTuning(value)` is that cleaning by itself, and `SKYFIRE_WAVE_FOES` the foes it knows.
 
 ## Tower of Ryan

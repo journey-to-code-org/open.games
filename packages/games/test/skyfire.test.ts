@@ -2,7 +2,7 @@
 // (chains, grazes, medals, perfect waves), extra ships, and that a boss turns up on the fifth wave.
 import { mulberry32 } from "@journey-to-code/rules";
 import { describe, expect, it } from "vitest";
-import { SKYFIRE_FIELD, SKYFIRE_PRESETS, SKYFIRE_SPEED, SKYFIRE_WAVE_FOES, SKYFIRE_WELL_REACH, skyfire, type SkyfireInput, type SkyfireState } from "../src/index.js";
+import { SKYFIRE_BOSSES, SKYFIRE_FIELD, SKYFIRE_PRESETS, SKYFIRE_SPEED, SKYFIRE_STAGES, SKYFIRE_WAVE_FOES, SKYFIRE_WELL_REACH, skyfire, type SkyfireInput, type SkyfireState } from "../src/index.js";
 
 const ARCADE = SKYFIRE_PRESETS[0]!;
 const still: SkyfireInput = { dx: 0, dy: 0, fire: false, bomb: false };
@@ -523,6 +523,115 @@ describe("Shitstorm (skyfire)", () => {
       skyfire.step(s, [still]);
       expect(p.lives).toBe(ARCADE.lives);
       expect(s.events.find((e) => e.kind === "repair")?.text).toBe("Patched up");
+    });
+  });
+
+  describe("the twelve bosses", () => {
+    /** The boss of a stage, fought for a while by a ship that can't be hurt and doesn't move: what it did. */
+    const fought = (stage: number, ticks = 900) => {
+      const s = skyfire.newGame(ARCADE, 1, 7);
+      skyfire.step(s, []);
+      s.wave = stage * 5 - 1;
+      s.queue = [];
+      s.foes = [];
+      s.clearedAt = 1;
+      s.tick += 100;
+      let name = "";
+      let fired = 0;
+      let newest = s.nextId;
+      const path: number[] = [];
+      const others = new Set<string>();
+      for (let t = 0; t < ticks; t++) {
+        s.pilots[0]!.ghost = 5;
+        skyfire.step(s, [still]);
+        const boss = s.foes.find((f) => f.kind === "boss");
+        if (boss && t % 30 === 0) path.push(boss.x, boss.y);
+        for (const f of s.foes) if (f.kind !== "boss") others.add(f.kind);
+        for (const b of s.bullets) if (b.id >= newest) fired++;
+        newest = s.nextId;
+        name ||= skyfire.view(s).boss?.name ?? "";
+      }
+      return { name, fired, path: path.join(","), others: [...others].sort().join(",") };
+    };
+    it("are one to a stage, each by name, and no two fight alike", () => {
+      expect(SKYFIRE_BOSSES).toHaveLength(SKYFIRE_STAGES);
+      const fights = SKYFIRE_BOSSES.map((_, i) => fought(i + 1));
+      expect(new Set(fights.map((f) => f.name)).size).toBe(12);
+      expect(fights[0]!.name).toBe("The Micro-Manager");
+      expect(fights[11]!.name).toBe("The Fan");
+      // Where each went and how much it fired is its own.
+      expect(new Set(fights.map((f) => f.path)).size).toBe(12);
+      expect(new Set(fights.map((f) => f.fired)).size).toBeGreaterThanOrEqual(11);
+      for (const f of fights) expect(f.fired, f.name).toBeGreaterThan(150);
+      // Some bring company: the Compactor throws canisters, the Red-Eye has an escort.
+      expect(fights[2]!.others).toContain("canister");
+      expect(fights[5]!.others).toContain("dart");
+      // Round the twelve again, it is the first one again.
+      expect(fought(13, 300).name).toBe("The Micro-Manager");
+    });
+    it("say what they are doing, for whoever draws them", () => {
+      const s = skyfire.newGame(ARCADE, 1, 7);
+      skyfire.step(s, []);
+      Object.assign(s, { wave: 49, queue: [], foes: [], clearedAt: 1, tick: s.tick + 100 });
+      const poses = new Set<string>();
+      for (let t = 0; t < 2400; t++) {
+        s.pilots[0]!.ghost = 5;
+        skyfire.step(s, [still]);
+        for (const e of s.events) if (e.kind === "boss-pose") poses.add(e.text!);
+      }
+      // The Final Audit: it stamps, and it purges.
+      expect([...poses].sort()).toEqual(["charge", "laser", "slam", "stamp"]);
+    });
+    it("come back to where they started after a charge", () => {
+      // The Bull and Fatberg come down the field and go back: neither ends up lower than it began, however long it goes on.
+      for (const stage of [2, 7]) {
+        const heights = fought(stage, 1500).path.split(",").map(Number).filter((_, i) => i % 2 === 1);
+        const rest = Math.min(...heights.slice(8));
+        expect(heights.filter((y) => y === rest).length, `stage ${stage}`).toBeGreaterThan(5);
+        expect(Math.max(...heights)).toBeGreaterThan(rest + 1500);
+        expect(Math.max(...heights)).toBeLessThan(7000);
+      }
+    });
+  });
+
+  describe("the last stage of the twelve", () => {
+    /** The wave that comes on when a game is taken to `wave`: what is sent, and how much each takes. */
+    const sent = (wave: number, seed = 9) => {
+      const s = skyfire.newGame(ARCADE, 1, seed);
+      skyfire.step(s, []);
+      s.wave = wave - 1;
+      s.queue = [];
+      s.foes = [];
+      s.clearedAt = 1;
+      s.tick += 100;
+      skyfire.step(s, []);
+      return s;
+    };
+    it("is waves 56 to 60, and then every twelfth stage after", () => {
+      expect(SKYFIRE_STAGES).toBe(12);
+      // The same seed, a stage apart: the last stage sends more, and each of it takes far more.
+      const before = sent(54);
+      const last = sent(59);
+      expect(last.queue.length).toBeGreaterThan(before.queue.length);
+      const drone = (s: SkyfireState) => {
+        s.queue = [{ at: s.tick, kind: "drone", x: 3000, vx: 0, vy: 20, a: 0, b: 0 }];
+        for (let i = 0; i < 3 && !s.foes.some((f) => f.kind === "drone"); i++) skyfire.step(s, []);
+        return s.foes.find((f) => f.kind === "drone")!.hp;
+      };
+      expect(drone(last)).toBeGreaterThan(drone(before) * 2);
+      // Past it, the first stage again is as it would have been.
+      expect(drone(sent(62))).toBeLessThan(drone(sent(59)));
+    });
+    it("throws in any of the hazards, and more than twice as often", () => {
+      const kinds = new Set<string>();
+      for (let seed = 1; seed <= 40; seed++) {
+        const s = sent(57, seed);
+        s.hazardAt = s.tick + 1;
+        skyfire.step(s, []);
+        expect(s.hazardAt - s.tick).toBeLessThanOrEqual(180);
+        for (const e of s.events) if (e.kind === "hazard") kinds.add(e.text!);
+      }
+      expect([...kinds].sort()).toEqual(["canister", "commuter", "firewall", "skimmer"]);
     });
   });
 
