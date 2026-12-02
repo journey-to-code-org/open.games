@@ -562,7 +562,7 @@ describe("Shitstorm (skyfire)", () => {
       // Where each went and how much it fired is its own.
       expect(new Set(fights.map((f) => f.path)).size).toBe(12);
       expect(new Set(fights.map((f) => f.fired)).size).toBeGreaterThanOrEqual(11);
-      for (const f of fights) expect(f.fired, f.name).toBeGreaterThan(200);
+      for (const f of fights) expect(f.fired, f.name).toBeGreaterThan(150);
       // Some bring company: the Compactor throws canisters, the Red-Eye has an escort.
       expect(fights[2]!.others).toContain("canister");
       expect(fights[5]!.others).toContain("dart");

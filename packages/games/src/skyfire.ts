@@ -584,7 +584,7 @@ function bossFight(s: SkyfireState, f: Foe) {
   const rand = nextRandom(s);
   const sp = (base: number) => bulletSpeed(s, base);
   // Everything a boss does on a beat, it does at this boss's pace: the later the boss, the quicker.
-  const pace = (n: number) => (n < 8 ? n : Math.max(4, Math.round((n * (52 - bossIndex(s) * 2)) / 100)));
+  const pace = (n: number) => (n < 8 ? n : Math.max(4, Math.round((n * (76 - bossIndex(s) * 4)) / 100)));
   const every = (n: number, at = 0) => T % pace(n) === Math.round((at * pace(n)) / Math.max(1, n)) % pace(n);
   const target = nearestPilot(s, f.x, f.y);
   const tx = target ? target.x : W / 2;

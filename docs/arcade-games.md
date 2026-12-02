@@ -78,7 +78,7 @@ What comes down the field, as `foe:<kind>` things: `drone`, `dart` (it stops, th
 
 Two more things are dropped. `drop:tape` gives back a ship that has been lost (`repair`; 5,000 points to a ship that has lost none): every boss leaves one. `drop:shield` puts an umbrella up (`shield`): the next thing that would cost the ship takes the umbrella instead (`shield-down`). While it is up the view has a `shield` thing at the ship, with its seat. `tuning.hazards` (0 to 300) is how often hazards come, and 0 is never.
 
-**Twelve bosses (0.1.47).** A boss goes by the stage it ends (`SKYFIRE_BOSSES`, in the stages' order), and each fights in its own way. All of them are worse at two thirds and at one third of their health, and the later the boss the quicker its pace. A boss stays ninety seconds now (it was seventy-five), and takes 15,000 for the first and 3,000 more for each after.
+**Twelve bosses (0.1.47).** A boss goes by the stage it ends (`SKYFIRE_BOSSES`, in the stages' order), and each fights in its own way. All of them are worse at two thirds and at one third of their health, and the later the boss the quicker its pace (the first works at three quarters of the written tempo, the last at about a third). A boss stays ninety seconds now (it was seventy-five), and takes 15,000 for the first and 3,000 more for each after.
 
 | Stage | Boss | How it fights |
 | --- | --- | --- |
