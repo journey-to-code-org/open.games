@@ -401,6 +401,131 @@ describe("Shitstorm (skyfire)", () => {
     for (const kind of ["seeker", "weaver", "splitter", "well"]) expect(seen, kind).toContain(kind);
   });
 
+  describe("what a stage throws in", () => {
+    /** A quiet field on some wave, with the stage's hazard just come on. */
+    const thrown = (wave: number, seed = 3) => {
+      const s = quiet();
+      s.rng = seed;
+      s.wave = wave;
+      s.hazardAt = s.tick + 1;
+      skyfire.step(s, [still]);
+      // Only the one: no more are due.
+      s.hazardAt = 0;
+      return s;
+    };
+    /** A tick in which the next wave is kept from starting, however empty the field. */
+    const hold = (s: SkyfireState, input: SkyfireInput) => {
+      s.clearedAt = 0;
+      skyfire.step(s, [input]);
+    };
+    const drop = (s: SkyfireState, kind: "tape" | "shield") => s.drops.push({ id: s.nextId++, kind, x: s.pilots[0]!.x, y: s.pilots[0]!.y });
+
+    it("has one hazard to a stage of five waves, and says so", () => {
+      for (const [wave, kind] of [[2, "commuter"], [7, "skimmer"], [12, "canister"], [17, "firewall"], [27, "commuter"]] as const) {
+        const s = thrown(wave);
+        expect(new Set(s.foes.map((f) => f.kind)), `wave ${wave}`).toEqual(new Set([kind]));
+        expect(s.events.find((e) => e.kind === "hazard")?.text).toBe(kind);
+        // It is no part of the wave (which, on this quiet field, has had one foe).
+        expect(s.waveSpawned).toBe(1);
+      }
+      const fifth = new Set<string>();
+      for (let seed = 1; seed <= 40; seed++) for (const f of thrown(22, seed).foes) fifth.add(f.kind);
+      expect([...fifth].sort()).toEqual(["canister", "commuter", "firewall", "skimmer"]);
+    });
+
+    it("sets the timer for a wave, but not the first, a boss's, or a mode that wants none", () => {
+      const at = (wave: number, rules = ARCADE) => {
+        const s = skyfire.newGame(rules, 1, 5);
+        skyfire.step(s, []);
+        s.wave = wave - 1;
+        s.queue = [];
+        s.foes = [];
+        s.clearedAt = 1;
+        s.tick += 100;
+        skyfire.step(s, []);
+        return s.hazardAt;
+      };
+      expect(at(1)).toBe(0);
+      expect(at(3)).toBeGreaterThan(0);
+      expect(at(5)).toBe(0);
+      expect(at(3, skyfire.normalize({ ...ARCADE, id: "house", tuning: { hazards: 0 } }))).toBe(0);
+    });
+
+    it("a wall of fire can't be shot down, has a way through, and costs a ship to touch", () => {
+      const s = thrown(17);
+      const wall = s.foes.filter((f) => f.kind === "firewall");
+      expect(wall).toHaveLength(7);
+      const way = wall[0]!.a;
+      for (const f of wall) expect(Math.abs(f.x - way)).toBeGreaterThanOrEqual(900);
+      // Bring it down to the ship's height, and shoot at it for a while from under one piece.
+      const p = s.pilots[0]!;
+      p.x = wall[0]!.x;
+      p.y = 6900;
+      p.ghost = 0;
+      for (const f of wall) f.y = 3000;
+      for (let i = 0; i < 60; i++) hold(s, { ...still, fire: true });
+      expect(s.foes.filter((f) => f.kind === "firewall")).toHaveLength(7);
+      // In the way through, it passes; under a piece, it doesn't.
+      const lives = p.lives;
+      p.x = way;
+      for (let i = 0; i < 400 && s.foes.some((f) => f.kind === "firewall" && f.y < 7600); i++) hold(s, still);
+      expect(p.lives).toBe(lives);
+      const again = thrown(17);
+      const q = again.pilots[0]!;
+      q.ghost = 0;
+      q.x = again.foes[0]!.x;
+      for (let i = 0; i < 600 && q.lives === ARCADE.lives; i++) hold(again, still);
+      expect(q.lives).toBe(ARCADE.lives - 1);
+    });
+
+    it("a canister goes off when it is shot: a ring, and what is close goes with it", () => {
+      const s = quiet();
+      s.foes.push({ id: s.nextId++, kind: "canister", x: 3000, y: 3000, vx: 0, vy: 0, r: 210, hp: 1, max: 40, t: 0, a: 0, b: 0, cool: 1e9, worth: 300, wave: -1 });
+      foe(s, 3500, 3000, 20);
+      foe(s, 3000, 600, 20);
+      s.pilots[0]!.x = 3000;
+      s.pilots[0]!.y = 3600;
+      for (let i = 0; i < 6 && !kinds(s).includes("burst"); i++) skyfire.step(s, [{ ...still, fire: true }]);
+      expect(kinds(s)).toContain("burst");
+      expect(s.bullets.length).toBe(12);
+      // The one beside it went too; the one far off did not.
+      expect(s.foes.map((f) => f.y)).toEqual([600]);
+    });
+
+    it("an umbrella takes one hit, and then it is gone", () => {
+      const s = quiet();
+      const p = s.pilots[0]!;
+      p.ghost = 0;
+      drop(s, "shield");
+      skyfire.step(s, [still]);
+      expect(kinds(s)).toContain("shield");
+      expect(skyfire.view(s).things.some((t) => t.kind === "shield")).toBe(true);
+      bullet(s, p.x, p.y);
+      skyfire.step(s, [still]);
+      expect(kinds(s)).toContain("shield-down");
+      expect(p.lives).toBe(ARCADE.lives);
+      expect(skyfire.view(s).things.some((t) => t.kind === "shield")).toBe(false);
+      p.ghost = 0;
+      bullet(s, p.x, p.y);
+      skyfire.step(s, [still]);
+      expect(p.lives).toBe(ARCADE.lives - 1);
+    });
+
+    it("duct tape gives back a ship that was lost, and is points to a ship that has lost none", () => {
+      const s = quiet();
+      const p = s.pilots[0]!;
+      drop(s, "tape");
+      skyfire.step(s, [still]);
+      expect(p.lives).toBe(ARCADE.lives);
+      expect(p.score).toBe(5000);
+      p.lives = ARCADE.lives - 1;
+      drop(s, "tape");
+      skyfire.step(s, [still]);
+      expect(p.lives).toBe(ARCADE.lives);
+      expect(s.events.find((e) => e.kind === "repair")?.text).toBe("Patched up");
+    });
+  });
+
   describe("a mode of somebody's own", () => {
     const custom = (tuning: unknown) => skyfire.normalize({ id: "house", name: "House mode", lives: 3, bombs: 3, bulletSpeed: 100, extends: true, tuning });
     /** What a wave brings under some rules, over a dozen seeds. */

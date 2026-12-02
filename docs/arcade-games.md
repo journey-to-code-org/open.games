@@ -68,6 +68,16 @@ What comes down the field, as `foe:<kind>` things: `drone`, `dart` (it stops, th
 - `splitter` (from wave 4): breaks into three `shard`s when it goes (a `split` event), which are thrown up and out and then come down fast. Shards don't count for or against a perfect wave.
 - `well` (from wave 6, one a wave at most): stops, and pulls every ship within `SKYFIRE_WELL_REACH` towards it, harder the closer the ship is and never as hard as a ship can fly; its thing has a `range` while it is pulling. When it goes it takes the bullets round it with it (an `implode` event, with `fizz` for each).
 
+**What a stage throws in (0.1.46).** A stage is five waves (`SKYFIRE_STAGE_WAVES`), and each has a hazard (`SKYFIRE_HAZARDS`) that comes on every seven seconds or so, on top of its waves: not on the first wave of all, and not with a boss. A hazard is no part of the wave (a perfect wave doesn't count it, and the next wave doesn't wait for it). When one comes there is a `hazard` event whose `text` is its kind.
+
+- `foe:commuter` (stage 1): three in a lane, nose to tail, straight across the field. They don't fire. It has an `angle`.
+- `foe:skimmer` (stage 2): comes down, goes side to side dripping slow green bullets straight down, and leaves after ten seconds.
+- `foe:canister` (stage 3): falls, two at a time. Shot, it goes off (`burst`, with the reach in `amount`): a ring of twelve bullets, and any foe close by is hurt too, which can set off the next.
+- `foe:firewall` (stage 4): a wall across the field, coming down, with a way through three pieces wide. Shots stop at it and nothing brings it down, a bomb included (though a bomb's few seconds of safety will take a ship through it). Touching a piece costs a ship.
+- The fifth stage has any of the four, and then it is the first stage again.
+
+Two more things are dropped. `drop:tape` gives back a ship that has been lost (`repair`; 5,000 points to a ship that has lost none): every boss leaves one. `drop:shield` puts an umbrella up (`shield`): the next thing that would cost the ship takes the umbrella instead (`shield-down`). While it is up the view has a `shield` thing at the ship, with its seat. `tuning.hazards` (0 to 300) is how often hazards come, and 0 is never.
+
 **A mode of somebody's own.** Shitstorm's rules can carry `tuning` (a `SkyfireTuning`): which foes a wave may bring, each with the wave it first comes on and how often it is picked; how much a wave brings; how much a foe takes; how often they fire; how fast it all gets harder; how often the boss comes (or never), how much it takes and how long it stays; the guns a ship starts with; and the score for the first extra ship. Everything is optional and a percentage is of the game's own. `normalize` keeps each number whole and in range, drops what the game doesn't know, leaves `tuning` off altogether when nothing is left (so the game's own presets are byte for byte the rules they were, and play tick for tick as they did), and renames a tuned set of rules that calls itself one of the game's own to "Custom". `skyfireTuning(value)` is that cleaning by itself, and `SKYFIRE_WAVE_FOES` the foes it knows.
 
 ## Tower of Ryan
