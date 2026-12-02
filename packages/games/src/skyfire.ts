@@ -72,7 +72,7 @@ export const SKYFIRE_STAGE_WAVES = 5;
  * There are twelve stages, and then it is the first again. The twelfth is the last: it is not meant
  * to be got through. Everything there takes two and a half times as much, there is half as much
  * again of it, it fires nearly twice as often and a third faster, any of the hazards may come and
- * they come more than twice as often, and its boss takes three times what it would.
+ * they come more than twice as often, and its boss is the worst of the twelve.
  */
 export const SKYFIRE_STAGES = 12;
 
@@ -303,7 +303,7 @@ const bossWave = (s: SkyfireState, wave = s.wave) => bossEvery(s) > 0 && wave > 
 /** Whether this wave is in the last stage of the twelve. */
 const lastStage = (s: SkyfireState) => Math.floor((s.wave - 1) / SKYFIRE_STAGE_WAVES) % SKYFIRE_STAGES === SKYFIRE_STAGES - 1;
 const bossCount = (s: SkyfireState) => (bossEvery(s) > 0 ? Math.floor(s.wave / bossEvery(s)) : 0);
-const bossStays = (s: SkyfireState) => RATE * (s.rules.tuning?.bossStays ?? 75);
+const bossStays = (s: SkyfireState) => RATE * (s.rules.tuning?.bossStays ?? 90);
 /** How long a foe waits before it fires again: the game's own, unless the mode has them fire more or less often. */
 const wait = (s: SkyfireState, ticks: number) => {
   const tuned = s.rules.tuning?.fireRate === undefined ? ticks : Math.max(4, Math.round((ticks * 100) / s.rules.tuning.fireRate));
@@ -372,7 +372,7 @@ const FOES: Record<FoeKind, { r: number; hp: number; worth: number }> = {
   gunship: { r: 340, hp: 600, worth: 800 },
   spinner: { r: 290, hp: 450, worth: 600 },
   carrier: { r: 540, hp: 3200, worth: 3000 },
-  boss: { r: 720, hp: 22000, worth: 20000 },
+  boss: { r: 720, hp: 15000, worth: 20000 },
   // Four that don't keep to their lanes (and what one of them breaks into): they come at you.
   seeker: { r: 190, hp: 70, worth: 200 },
   weaver: { r: 180, hp: 50, worth: 400 },
@@ -506,14 +506,29 @@ function spawn(s: SkyfireState, sp: Spawn) {
   if (s.foes.length >= MAX_FOES) return;
   const base = FOES[sp.kind];
   let hp = base.hp;
-  if (sp.kind === "boss") hp = (Math.round((base.hp + 9000 * Math.max(0, bossCount(s) - 1)) * (10 + 6 * (s.seats - 1))) / 10) * ((s.rules.tuning?.bossHealth ?? 100) / 100);
+  if (sp.kind === "boss") hp = (Math.round((base.hp + 3000 * Math.min(11, Math.max(0, bossCount(s) - 1))) * (10 + 6 * (s.seats - 1))) / 10) * ((s.rules.tuning?.bossHealth ?? 100) / 100);
   else hp = Math.round((hp * (100 + 6 * rank(s)) * (100 + 50 * (s.seats - 1))) / 10000) * ((s.rules.tuning?.toughness ?? 100) / 100);
-  if (lastStage(s)) hp = Math.round(hp * (sp.kind === "boss" ? 3 : 2.5));
+  if (lastStage(s) && sp.kind !== "boss") hp = Math.round(hp * 2.5);
   hp = Math.max(1, Math.round(hp));
   const rand = nextRandom(s);
   s.foes.push({ id: s.nextId++, kind: sp.kind, x: sp.x, y: -base.r, vx: sp.vx, vy: sp.vy, r: base.r, hp, max: hp, t: 0, a: sp.a, b: sp.b, cool: 30 + Math.floor(rand() * 90), worth: base.worth, wave: s.wave });
   s.waveSpawned++;
   if (sp.kind === "boss") say(s, "boss", sp.x, 0);
+}
+
+/** One piece of a hazard, put on the field: by the stage, or by a boss that throws them. */
+function putHazard(s: SkyfireState, kind: HazardKind, x: number, y: number, vx: number, vy: number, a = 0) {
+  if (s.foes.length >= MAX_FOES) return;
+  const base = FOES[kind];
+  const hp = kind === "firewall" ? base.hp : Math.max(1, Math.round((base.hp * (100 + 6 * rank(s)) * (s.rules.tuning?.toughness ?? 100)) / 10000));
+  s.foes.push({ id: s.nextId++, kind, x, y, vx: vx + 0, vy, r: base.r, hp, max: hp, t: 0, a, b: 0, cool: 40, worth: base.worth, wave: -1 });
+}
+/** A wall of fire across the field at `y`, coming down, with a way through at a place of its own choosing. */
+function putWall(s: SkyfireState, y: number, rand: () => number) {
+  const open = Math.floor(rand() * (WALL_SLOTS - WALL_GAP + 1));
+  const wide = W / WALL_SLOTS;
+  const way = Math.round((open + WALL_GAP / 2) * wide);
+  for (let slot = 0; slot < WALL_SLOTS; slot++) if (slot < open || slot >= open + WALL_GAP) putHazard(s, "firewall", Math.round((slot + 0.5) * wide), y, 0, 14, way);
 }
 
 /** The stage's hazard comes on. It is no part of the wave: it doesn't count towards a perfect one, and the next wave doesn't wait for it. */
@@ -523,12 +538,7 @@ function hazard(s: SkyfireState) {
   const stage = Math.floor((s.wave - 1) / SKYFIRE_STAGE_WAVES) % (SKYFIRE_HAZARDS.length + 1);
   const kind = (lastStage(s) ? undefined : SKYFIRE_HAZARDS[stage]) ?? SKYFIRE_HAZARDS[pick(0, SKYFIRE_HAZARDS.length - 1)]!;
   const r = rank(s);
-  const put = (x: number, y: number, vx: number, vy: number, a = 0) => {
-    if (s.foes.length >= MAX_FOES) return;
-    const base = FOES[kind];
-    const hp = kind === "firewall" ? base.hp : Math.max(1, Math.round((base.hp * (100 + 6 * r) * (s.rules.tuning?.toughness ?? 100)) / 10000));
-    s.foes.push({ id: s.nextId++, kind, x, y, vx: vx + 0, vy, r: base.r, hp, max: hp, t: 0, a, b: 0, cool: 40, worth: base.worth, wave: -1 });
-  };
+  const put = (x: number, y: number, vx: number, vy: number, a = 0) => putHazard(s, kind, x, y, vx, vy, a);
   let x = W / 2;
   let y = 0;
   if (kind === "commuter") {
@@ -550,6 +560,324 @@ function hazard(s: SkyfireState) {
     for (let slot = 0; slot < WALL_SLOTS; slot++) if (slot < open || slot >= open + WALL_GAP) put(Math.round((slot + 0.5) * wide), -FOES.firewall.r, 0, 14, x);
   }
   say(s, "hazard", x, y, { text: kind });
+}
+
+// ---- Bosses --------------------------------------------------------------------------------------
+
+/**
+ * The twelve bosses, one a stage, in the stages' order. Each has a way of moving and a way of
+ * fighting that is its own, and all get worse at two thirds and at one third of what they can take
+ * (`rage` 0, 1, 2). `f.cool` and `f.vx` are each boss's own to count with; `f.b` is which way it is
+ * going. `loop` is how many times round the twelve the game has been.
+ */
+export const SKYFIRE_BOSSES = ["manager", "fatberg", "compactor", "leviathan", "eye", "redeye", "bull", "enforcer", "frycook", "audit", "bandit", "fan"] as const;
+const BOSS_NAMES = ["The Micro-Manager", "King Fatberg", "The Inferno Compactor", "Blue Screen Leviathan", "The Eye of the Shitstorm", "The Red-Eye", "The Golden Bull", "The Lawn Enforcer", "The Fry Cook", "The Final Audit", "The One-Armed Bandit", "The Fan"];
+const bossIndex = (s: SkyfireState) => Math.floor(Math.max(0, s.wave - 1) / SKYFIRE_STAGE_WAVES) % SKYFIRE_STAGES;
+
+function bossFight(s: SkyfireState, f: Foe) {
+  const who = SKYFIRE_BOSSES[bossIndex(s)]!;
+  const left = (f.hp * 3) / f.max;
+  const rage = left > 2 ? 0 : left > 1 ? 1 : 2;
+  const loop = Math.floor(Math.max(0, s.wave - 1) / (SKYFIRE_STAGE_WAVES * SKYFIRE_STAGES));
+  const T = f.t;
+  const mouth = f.y + 350;
+  const rand = nextRandom(s);
+  const sp = (base: number) => bulletSpeed(s, base);
+  // Everything a boss does on a beat, it does at this boss's pace: the later the boss, the quicker.
+  const pace = (n: number) => (n < 8 ? n : Math.max(4, Math.round((n * (52 - bossIndex(s) * 2)) / 100)));
+  const every = (n: number, at = 0) => T % pace(n) === Math.round((at * pace(n)) / Math.max(1, n)) % pace(n);
+  const target = nearestPilot(s, f.x, f.y);
+  const tx = target ? target.x : W / 2;
+  /** Side to side, turning at the edges: true on the tick it turns. */
+  const sway = (speed: number, margin = 1400) => {
+    f.b = f.b >= 0 ? speed : -speed;
+    f.x += f.b;
+    if (f.x < margin && f.b < 0) return (f.b = speed), true;
+    if (f.x > W - margin && f.b > 0) return (f.b = -speed), true;
+    return false;
+  };
+  const toward = (x: number, speed: number) => (f.x = clamp(f.x + clamp(x - f.x, -speed, speed), 900, W - 900));
+  const send = (kind: FoeKind, x: number, vx = 0, vy = 0, a = 0, b = 0) => spawn(s, { at: s.tick, kind, x: clamp(Math.round(x), 250, W - 250), vx: vx + 0, vy, a, b });
+  /** Say what it is doing, for whoever draws it: a `boss-pose` event with the pose's name and how many ticks it holds it. */
+  const pose = (name: string, ticks = 30) => say(s, "boss-pose", f.x, f.y, { text: name, amount: ticks });
+  const spiral = (arms: number, turn: number, speed: number, tone: string) => {
+    f.vx = (((f.vx + turn) % 36000) + 36000) % 36000;
+    for (let k = 0; k < arms; k++) {
+      const [c, sn] = direction(f.vx + Math.round((36000 * k) / arms));
+      addBullet(s, f.x, f.y, Math.round(c * speed), Math.round(sn * speed), tone);
+    }
+  };
+  switch (who) {
+    case "manager": {
+      // It shouts: ring after ring with a way through, the ways through never in the same place twice running, and memos aimed at you between.
+      sway(10 + rage * 3);
+      const beat = 62 - rage * 10;
+      const count = 28 + loop * 4;
+      if (every(beat)) {
+        pose("blast", 24);
+        fireRing(s, f.x, f.y, count, (T * 53) % 36000, sp(24), "gold", Math.floor(rand() * count), 4);
+      }
+      if (rage >= 1 && every(beat, beat >> 1)) fireRing(s, f.x, f.y, count, (T * 29) % 36000, sp(20), "orange", Math.floor(rand() * count), 5);
+      if (every(30)) {
+        pose("target", 14);
+        fireFan(s, f.x, mouth, 3 + rage, 900, sp(40), "pink", 70);
+      }
+      if (every(13)) fireFan(s, f.x, mouth, 1, 0, sp(48), "pink", 55);
+      if (rage === 2 && every(220)) for (let i = 0; i < 4; i++) send("drone", 900 + i * 1400, 0, 34);
+      break;
+    }
+    case "fatberg": {
+      // It follows you, raining sludge, and every few seconds it comes down the field after you and goes back.
+      const cycle = 250 - rage * 30;
+      const at = f.cool++ % cycle;
+      if (at < cycle - 60) toward(tx, 7 + rage * 3);
+      else f.y += at < cycle - 30 ? 72 : -72;
+      if (at === cycle - 60) pose("drill", 60);
+      if (every(6 - rage)) for (let i = 0; i < 2; i++) addBullet(s, f.x + Math.round((rand() * 2 - 1) * 1300), f.y + 300, Math.round((rand() - 0.5) * 12), sp(15 + Math.floor(rand() * 12)), "green", 100);
+      if (rage >= 1 && every(84)) {
+        pose("vent", 26);
+        fireRing(s, f.x, f.y, 16 + loop * 4, (T * 71) % 36000, sp(17), "green");
+      }
+      if (every(20)) fireFan(s, f.x, mouth, 2 + rage, 700, sp(40), "gold", 60);
+      break;
+    }
+    case "compactor": {
+      // It goes round and round, two streams of fire turning against each other, and it throws canisters: shoot one near you and it is your problem.
+      f.cool++;
+      f.x = Math.round(W / 2 + Math.sin(f.cool / 70) * 1500);
+      f.y = Math.round(f.a + (1 - Math.cos(f.cool / 35)) * 260);
+      if (every(rage === 2 ? 3 : 4)) {
+        f.vx = (f.vx + 1300) % 36000;
+        for (const angle of [f.vx, 36000 - f.vx, f.vx + 18000, ...(rage >= 1 ? [18000 - f.vx] : [])]) {
+          const [c, sn] = direction(angle);
+          addBullet(s, f.x, f.y, Math.round(c * sp(27)), Math.round(sn * sp(27)), "orange");
+        }
+      }
+      if (every(46)) {
+        pose("fire", 16);
+        fireFan(s, f.x, mouth, 3 + rage, 800, sp(38), "pink", 70);
+      }
+      if (every(15)) fireFan(s, f.x, mouth, 1, 0, sp(48), "gold", 55);
+      if (every(170 - rage * 35)) for (const side of [-1, 1]) putHazard(s, "canister", clamp(f.x + side * 800, 300, W - 300), f.y, side * 5, 15), pose("dash", 24);
+      break;
+    }
+    case "leviathan": {
+      // It is somewhere else every couple of seconds. Three heads take turns to spit at you, columns come down with one lane left, and at the last it puts up walls.
+      if (every(150 - rage * 30)) {
+        f.x = 1200 + Math.floor(rand() * (W - 2400));
+        pose("burst", 18);
+      }
+      if (every(11 - rage * 2)) fireFan(s, f.x + ((Math.floor(T / 11) % 3) - 1) * 650, mouth, 1, 0, sp(46), "blue", 60);
+      if (every(105 - rage * 15)) {
+        const lanes = 11;
+        const free = Math.floor(rand() * (lanes - 1));
+        pose("fire", 22);
+        for (let lane = 0; lane < lanes; lane++) if (lane !== free && lane !== free + 1) addBullet(s, Math.round(((lane + 0.5) * W) / lanes), f.y - 200, 0, sp(30), "teal", 85);
+      }
+      if (rage === 2 && every(330)) putWall(s, f.y, rand);
+      break;
+    }
+    case "eye": {
+      // It sits in the middle and turns: arms of a spiral, more of them the angrier it is, the other way round in the middle third, and rings to cross as well.
+      toward(W / 2, 8);
+      if (every(5)) spiral(4 + rage, rage === 1 ? -700 : 700, sp(24), "purple");
+      if (every(118)) {
+        const count = 24 + loop * 4;
+        fireRing(s, f.x, f.y, count, (T * 37) % 36000, sp(19), "gold", Math.floor(rand() * count), 4);
+        pose("storm", 26);
+      }
+      if (rage >= 1 && T % 90 === 45) pose("vortex", 40);
+      if (every(10)) fireFan(s, f.x, mouth, rage === 2 ? 3 : 1, 700, sp(46), "pink", 60);
+      break;
+    }
+    case "redeye": {
+      // It goes over fast, end to end, dropping a line of bombs with one way through that moves every pass; and it has an escort.
+      if (sway(34 + rage * 6, 700) || f.cool === 0) {
+        f.cool = 800 + Math.floor(rand() * (W - 1600));
+        pose("bank", 26);
+      }
+      if (every(3) && Math.abs(f.x - f.cool) > 430) addBullet(s, f.x, f.y + 250, 0, sp(22), "orange", 85);
+      if (every(26)) {
+        pose("fire", 12);
+        fireFan(s, f.x, mouth, 3 + rage, 800, sp(44), "pink", 60);
+      }
+      if (every(11)) fireFan(s, f.x, mouth, 1, 0, sp(50), "gold", 55);
+      if (every(130 - rage * 30)) for (let i = 0; i < 3; i++) send("dart", 800 + Math.floor(rand() * (W - 1600)));
+      break;
+    }
+    case "bull": {
+      // It lines up on you, stops, and charges the length of the field, throwing bullets out to both sides as it comes; then back, and again, sooner each time.
+      const cycle = 165 - rage * 28;
+      const at = f.cool++ % cycle;
+      if (at < cycle - 80) {
+        toward(tx, 16);
+        if (every(11)) fireFan(s, f.x, mouth, 3 + rage, 600, sp(44), "gold", 60);
+        if (every(90)) fireRing(s, f.x, f.y, 20 + loop * 4, (T * 41) % 36000, sp(20), "red");
+      } else if (at >= cycle - 55) {
+        f.y += at < cycle - 30 ? 150 : -125;
+        // Where it lands, the ground goes up.
+        if (at === cycle - 55) pose("charge", 25);
+        if (at === cycle - 30) {
+          pose("slam", 30);
+          fireRing(s, f.x, f.y, 26 + loop * 4, (T * 59) % 36000, sp(24), "gold");
+        }
+        if (at < cycle - 30 && T % 2 === 0) {
+          addBullet(s, f.x, f.y, -sp(26), 0, "red");
+          addBullet(s, f.x, f.y, sp(26), 0, "green");
+        }
+      }
+      break;
+    }
+    case "enforcer": {
+      // Wide slow blades across the whole field to step between, fast citations aimed at you while you do, and seekers sent after you.
+      sway(16 + rage * 4);
+      if (every(44 - rage * 8)) {
+        pose("blast", 18);
+        fireFan(s, f.x, mouth, 9 + rage * 2, 1500, sp(21), "green", 95);
+      }
+      if (every(12)) fireFan(s, f.x, mouth, 2, 500, sp(50), "gold", 55);
+      if (T % 96 === 48) pose("flash", 14);
+      if (every(210 - rage * 40)) for (let i = 0; i < 2 + rage; i++) send("seeker", 900 + Math.floor(rand() * (W - 1800)), 0, 30);
+      break;
+    }
+    case "frycook": {
+      // Oil spits from anywhere near it in slow fat bursts, and every so often a rack of fries comes straight down where you were standing.
+      sway(12 + rage * 2);
+      if (every(26 - rage * 5)) {
+        const x = clamp(f.x + Math.round((rand() - 0.5) * 2600), 300, W - 300);
+        const y = f.y + Math.round(rand() * 600);
+        const speed = sp(14 + Math.floor(rand() * 8));
+        const offset = Math.floor(rand() * 4000);
+        for (let i = 0; i < 9; i++) {
+          const [c, sn] = direction(offset + i * 4000);
+          addBullet(s, x, y, Math.round(c * speed), Math.round(sn * speed), "orange", 90);
+        }
+      }
+      const rack = T % pace(120 - rage * 20);
+      if (rack === 0) {
+        f.cool = tx;
+        pose(rage === 2 ? "overdrive" : "fire", 22);
+      }
+      if (rack < 18 && rack % 6 === 0) for (let i = -2; i <= 2; i++) addBullet(s, clamp(f.cool + i * 230, 100, W - 100), f.y + 300, 0, sp(48), "gold", 60);
+      break;
+    }
+    case "audit": {
+      // Mikey's Final Audit (1 December 2026). It hovers in a figure of eight; then it either stamps
+      // (pulls up over you, comes down hard, and a ring of ink goes out from where it lands) or
+      // purges (stops, charges, and two beams scissor open and shut across the field). Under 30% it
+      // is enraged: half as fast again, and no rest between one and the other.
+      // `f.cool` is the tick of its present state, `f.vx` which: 0 hover, 1 wind up, 2 slam, 3 charge, 4 beams.
+      const enraged = f.hp * 10 < f.max * 3;
+      const quick = (ticks: number) => Math.round(ticks / (enraged ? 1.55 : 1));
+      const state = f.vx;
+      const at = f.cool++;
+      const next = (to: number) => ((f.vx = to), (f.cool = 0));
+      if (state === 0) {
+        f.x = clamp(Math.round(f.x + Math.cos(T / 43) * 30), 900, W - 900);
+        f.y = Math.round(f.a + Math.sin(T / 21) * 110 + 110);
+        if (every(60)) {
+          const count = 30 + loop * 4;
+          fireRing(s, f.x, f.y, count, (T * 67) % 36000, sp(24), "pink", Math.floor(rand() * count), 5);
+        }
+        if (every(12)) fireFan(s, f.x, mouth, 1, 0, sp(46), "gold", 60);
+        if (at >= quick(enraged ? 30 : 156)) {
+          const stamp = rand() < 0.5;
+          pose(stamp ? "stamp" : "charge", stamp ? quick(27) + 40 : quick(39));
+          next(stamp ? 1 : 3);
+        }
+      } else if (state === 1) {
+        // Up, and over you.
+        toward(tx, 60);
+        f.y = Math.round(f.a - Math.sin(Math.min(1, at / quick(27)) * Math.PI * 0.5) * 260);
+        if (at >= quick(27)) next(2);
+      } else if (state === 2) {
+        // Down, slowly and then all at once; where it lands the ink goes out, and takes the bullets round it with it.
+        const k = Math.min(1, at / 10);
+        f.y = Math.round(f.a - 260 + k * k * k * k * k * 2400);
+        if (at === 10) {
+          say(s, "boss-pose", f.x, f.y, { text: "slam", amount: 30 });
+          s.bullets = s.bullets.filter((b) => !touching(b.x, b.y, b.r, f.x, f.y, 1100));
+          fireRing(s, f.x, f.y, 32 + loop * 4, (T * 41) % 36000, sp(22), "red", Math.floor(rand() * 32), 3);
+          fireRing(s, f.x, f.y, 20, (T * 83) % 36000, sp(14), "pink");
+        }
+        if (at >= 39) f.y = Math.round(f.a - 260 + 2400 - ((at - 39) / 20) * 2140);
+        if (at >= 59) {
+          f.y = f.a;
+          next(enraged ? 3 : 0);
+          if (enraged) pose("charge", quick(39));
+        }
+      } else if (state === 3) {
+        // The drawers open. Nothing is fired: this is the warning.
+        toward(W / 2, 40);
+        f.y = Math.round(f.y + clamp(f.a - f.y, -40, 40));
+        if (at >= quick(39)) {
+          pose("laser", quick(90));
+          next(4);
+        }
+      } else {
+        // Two beams from the eye, scissoring: in the middle when they are open, outside them when they shut.
+        const open = 500 + Math.round(Math.abs(Math.sin((at * 2.6) / 60)) * 3600);
+        for (const angle of [9000 - open, 9000 + open]) {
+          const [c, sn] = direction(angle);
+          addBullet(s, f.x, f.y + 200, Math.round(c * 95), Math.round(sn * 95), "red", 60);
+        }
+        if (at >= quick(90)) {
+          next(enraged ? 1 : 0);
+          if (enraged) pose("stamp", quick(27) + 40);
+        }
+      }
+      break;
+    }
+    case "bandit": {
+      // It spins, and what comes up is what you get: a jackpot (a ring of gold), a hand of cards (a wide fast fan), or dice (canisters). At the last, two at once.
+      // (It moves in lurches: a second on, a second off.)
+      if (T % 120 < 60) sway(26);
+      if (every(34)) fireFan(s, f.x, mouth, 5, 900, sp(34), "blue", 70);
+      if (every(10)) fireFan(s, f.x, mouth, 1, 0, sp(50), "gold", 55);
+      if (every(62 - rage * 14)) {
+        const first = Math.floor(rand() * 3);
+        pose(rage === 2 ? "overdrive" : "jackpot", 26);
+        for (const reel of rage === 2 ? [first, (first + 1 + Math.floor(rand() * 2)) % 3] : [first]) {
+          if (reel === 0) {
+            const count = 36 + loop * 4;
+            fireRing(s, f.x, f.y, count, Math.floor(rand() * 36000), sp(30), "gold", Math.floor(rand() * count), 4);
+            fireRing(s, f.x, f.y, count, Math.floor(rand() * 36000), sp(22), "gold", Math.floor(rand() * count), 4);
+          } else if (reel === 1) fireFan(s, f.x, mouth, 11 + rage * 2, 800, sp(46), "pink", 65);
+          else for (const side of [-1, 1]) putHazard(s, "canister", clamp(f.x + side * 900, 300, W - 300), f.y, side * 4, 16);
+        }
+      }
+      break;
+    }
+    case "fan": {
+      // The first of them, and the last: a spiral that never stops, walls with a way through, a stream at you, and then seekers, and then walls of fire.
+      sway(14 + rage * 3);
+      f.y = Math.round(f.a + (1 - Math.cos(T / 45)) * 170);
+      if (every(4)) {
+        spiral(3, 1300, sp(27), "blue");
+        // And another the other way, from the same turning.
+        for (let k = 0; k < 2; k++) {
+          const [c, sn] = direction(36000 - f.vx + k * 18000);
+          addBullet(s, f.x, f.y, Math.round(c * sp(22)), Math.round(sn * sp(22)), "purple");
+        }
+      }
+      // (Its walls keep their own time, not the quickened one: any more of them and there is no room on the field for what is aimed.)
+      if (T % (44 - rage * 6) === 0) {
+        const count = 30 + loop * 4;
+        fireRing(s, f.x, f.y, count, (T * 67) % 36000, sp(26), "pink", Math.floor(rand() * count), 4);
+      }
+      if (T % 5 === 0) fireFan(s, f.x, mouth, 3, 500, sp(50), "gold", 60);
+      if (T % 70 === 35) {
+        pose("fire", 22);
+        fireFan(s, f.x, mouth, 9, 1100, sp(34), "orange", 85);
+      }
+      if (rage >= 1 && every(150)) for (let i = 0; i < 3; i++) send("seeker", 1000 + i * 2000, 0, 30);
+      if (rage === 2 && every(210)) {
+        pose("slam", 30);
+        putWall(s, f.y, rand);
+      }
+      break;
+    }
+  }
 }
 
 // ---- Foes ----------------------------------------------------------------------------------------
@@ -633,38 +961,19 @@ function moveFoe(s: SkyfireState, f: Foe): boolean {
         f.y -= 30;
         break;
       }
-      if (f.y < f.a) {
+      if (f.b === 0 && f.y < f.a) {
+        // On its way in (`b` is 0 until it has arrived; after that it may go where it likes).
         f.y += f.vy;
         break;
       }
-      if (f.b === 0) f.b = 14;
-      f.x += f.b;
-      if (f.x < 1400 || f.x > W - 1400) f.b = -f.b;
-      const left = (f.hp * 3) / f.max;
-      const loop = Math.max(0, bossCount(s) - 1);
-      const mouth = f.y + 350;
-      if (left > 2) {
-        if (f.t % 44 === 0) fireFan(s, f.x, mouth, 5 + Math.min(4, loop * 2), 1100, bulletSpeed(s, 36), "pink", 80);
-        if (f.t % 100 === 50) fireRing(s, f.x, f.y, 18 + loop * 4, (f.t * 91) % 36000, bulletSpeed(s, 24), "blue");
-      } else if (left > 1) {
-        // Two spirals turning against each other.
-        if (f.t % 4 === 0) {
-          f.cool = (f.cool + 1300) % 36000;
-          for (const angle of [f.cool, 36000 - f.cool, f.cool + 18000]) {
-            const [c, sn] = direction(angle);
-            const speed = bulletSpeed(s, 28);
-            addBullet(s, f.x, f.y, Math.round(c * speed), Math.round(sn * speed), "blue");
-          }
-        }
-        if (f.t % 110 === 0) fireFan(s, f.x, mouth, 3, 700, bulletSpeed(s, 50), "gold", 60);
-      } else {
-        // Walls with one way through, and a stream to keep the ship moving.
-        if (f.t % 52 === 0) {
-          const count = 30 + loop * 4;
-          fireRing(s, f.x, f.y, count, (f.t * 67) % 36000, bulletSpeed(s, 27), "blue", (f.t / 52) % count | 0, 5);
-        }
-        if (f.t % 9 === 0) fireFan(s, f.x, mouth, 1, 0, bulletSpeed(s, 50), "gold", 60);
+      // Arrived. Which boss it is goes by the stage, and each fights in a way of its own (bossFight);
+      // all of them are angrier at each third of what they can take.
+      if (f.b === 0) {
+        f.b = 1;
+        f.vx = 0;
+        f.cool = 0;
       }
+      bossFight(s, f);
       break;
     }
     case "seeker": {
@@ -979,11 +1288,16 @@ function step(s: SkyfireState, inputs: readonly (SkyfireInput | null | undefined
 
   // Foes.
   const bombing = s.pilots.findIndex((p) => p.bombing > 0);
-  s.foes = s.foes.filter((f) => {
+  // (What a foe sends on as it moves, a carrier's darts or a boss's canisters, is added to the list
+  // while it is being gone through, and would be lost with the old list: it is kept, and moves next tick.)
+  const moving = s.foes;
+  const were = moving.length;
+  const stayed = moving.filter((f) => {
     if (moveFoe(s, f)) return true;
     if (f.wave === s.wave) s.waveEscaped++;
     return false;
   });
+  s.foes = stayed.concat(moving.slice(were));
   if (bombing >= 0) {
     // What a bomb finishes off belongs to whoever set it off.
     for (const f of s.foes) {
@@ -1156,7 +1470,6 @@ function collect(s: SkyfireState, d: Drop, p: Pilot, seat: number) {
 
 // ---- The view ------------------------------------------------------------------------------------
 
-const BOSS_NAMES = ["Thunderhead", "Ironclad", "Nightglass", "Red Comet", "Leviathan"];
 const FOE_TONE: Record<FoeKind, string> = { drone: "red", dart: "orange", gunship: "purple", spinner: "teal", carrier: "grey", boss: "crimson", seeker: "green", weaver: "blue", splitter: "pink", shard: "pink", well: "purple", commuter: "gold", skimmer: "green", canister: "red", firewall: "crimson" };
 
 function view(s: SkyfireState): ArcadeView {
@@ -1198,7 +1511,7 @@ function view(s: SkyfireState): ArcadeView {
     })),
     score: crewScore(s),
     stage: bossWave(s) ? `Wave ${s.wave} · Boss` : `Wave ${Math.max(1, s.wave)}`,
-    ...(boss ? { boss: { name: BOSS_NAMES[Math.max(0, bossCount(s) - 1) % BOSS_NAMES.length]!, health: Math.max(0, Math.round((boss.hp * 1000) / boss.max)) } } : {}),
+    ...(boss ? { boss: { name: BOSS_NAMES[bossIndex(s)]!, health: Math.max(0, Math.round((boss.hp * 1000) / boss.max)) } } : {}),
     ...(s.banner ? { banner: s.banner.text } : {}),
     events: s.events,
     over: s.phase === "over",
