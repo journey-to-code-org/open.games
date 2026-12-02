@@ -2,7 +2,7 @@
 // (chains, grazes, medals, perfect waves), extra ships, and that a boss turns up on the fifth wave.
 import { mulberry32 } from "@journey-to-code/rules";
 import { describe, expect, it } from "vitest";
-import { SKYFIRE_FIELD, SKYFIRE_PRESETS, SKYFIRE_SPEED, SKYFIRE_WAVE_FOES, SKYFIRE_WELL_REACH, skyfire, type SkyfireInput, type SkyfireState } from "../src/index.js";
+import { SKYFIRE_FIELD, SKYFIRE_PRESETS, SKYFIRE_SPEED, SKYFIRE_STAGES, SKYFIRE_WAVE_FOES, SKYFIRE_WELL_REACH, skyfire, type SkyfireInput, type SkyfireState } from "../src/index.js";
 
 const ARCADE = SKYFIRE_PRESETS[0]!;
 const still: SkyfireInput = { dx: 0, dy: 0, fire: false, bomb: false };
@@ -523,6 +523,47 @@ describe("Shitstorm (skyfire)", () => {
       skyfire.step(s, [still]);
       expect(p.lives).toBe(ARCADE.lives);
       expect(s.events.find((e) => e.kind === "repair")?.text).toBe("Patched up");
+    });
+  });
+
+  describe("the last stage of the twelve", () => {
+    /** The wave that comes on when a game is taken to `wave`: what is sent, and how much each takes. */
+    const sent = (wave: number, seed = 9) => {
+      const s = skyfire.newGame(ARCADE, 1, seed);
+      skyfire.step(s, []);
+      s.wave = wave - 1;
+      s.queue = [];
+      s.foes = [];
+      s.clearedAt = 1;
+      s.tick += 100;
+      skyfire.step(s, []);
+      return s;
+    };
+    it("is waves 56 to 60, and then every twelfth stage after", () => {
+      expect(SKYFIRE_STAGES).toBe(12);
+      // The same seed, a stage apart: the last stage sends more, and each of it takes far more.
+      const before = sent(54);
+      const last = sent(59);
+      expect(last.queue.length).toBeGreaterThan(before.queue.length);
+      const drone = (s: SkyfireState) => {
+        s.queue = [{ at: s.tick, kind: "drone", x: 3000, vx: 0, vy: 20, a: 0, b: 0 }];
+        for (let i = 0; i < 3 && !s.foes.some((f) => f.kind === "drone"); i++) skyfire.step(s, []);
+        return s.foes.find((f) => f.kind === "drone")!.hp;
+      };
+      expect(drone(last)).toBeGreaterThan(drone(before) * 2);
+      // Past it, the first stage again is as it would have been.
+      expect(drone(sent(62))).toBeLessThan(drone(sent(59)));
+    });
+    it("throws in any of the hazards, and more than twice as often", () => {
+      const kinds = new Set<string>();
+      for (let seed = 1; seed <= 40; seed++) {
+        const s = sent(57, seed);
+        s.hazardAt = s.tick + 1;
+        skyfire.step(s, []);
+        expect(s.hazardAt - s.tick).toBeLessThanOrEqual(180);
+        for (const e of s.events) if (e.kind === "hazard") kinds.add(e.text!);
+      }
+      expect([...kinds].sort()).toEqual(["canister", "commuter", "firewall", "skimmer"]);
     });
   });
 

@@ -68,6 +68,13 @@ export type SkyfireWaveFoe = (typeof SKYFIRE_WAVE_FOES)[number];
  */
 export const SKYFIRE_HAZARDS = ["commuter", "skimmer", "canister", "firewall"] as const;
 export const SKYFIRE_STAGE_WAVES = 5;
+/**
+ * There are twelve stages, and then it is the first again. The twelfth is the last: it is not meant
+ * to be got through. Everything there takes two and a half times as much, there is half as much
+ * again of it, it fires nearly twice as often and a third faster, any of the hazards may come and
+ * they come more than twice as often, and its boss takes three times what it would.
+ */
+export const SKYFIRE_STAGES = 12;
 
 /**
  * What a mode of somebody's own may change. Everything is optional, and anything left off is as
@@ -293,15 +300,20 @@ const rank = (s: SkyfireState) => (s.rules.tuning?.ramp === undefined ? s.wave -
 const bossEvery = (s: SkyfireState) => s.rules.tuning?.bossEvery ?? 5;
 const bossWave = (s: SkyfireState, wave = s.wave) => bossEvery(s) > 0 && wave > 0 && wave % bossEvery(s) === 0;
 /** How many bosses there have been by this wave, this one counted. */
+/** Whether this wave is in the last stage of the twelve. */
+const lastStage = (s: SkyfireState) => Math.floor((s.wave - 1) / SKYFIRE_STAGE_WAVES) % SKYFIRE_STAGES === SKYFIRE_STAGES - 1;
 const bossCount = (s: SkyfireState) => (bossEvery(s) > 0 ? Math.floor(s.wave / bossEvery(s)) : 0);
 const bossStays = (s: SkyfireState) => RATE * (s.rules.tuning?.bossStays ?? 75);
 /** How long a foe waits before it fires again: the game's own, unless the mode has them fire more or less often. */
-const wait = (s: SkyfireState, ticks: number) => (s.rules.tuning?.fireRate === undefined ? ticks : Math.max(4, Math.round((ticks * 100) / s.rules.tuning.fireRate)));
+const wait = (s: SkyfireState, ticks: number) => {
+  const tuned = s.rules.tuning?.fireRate === undefined ? ticks : Math.max(4, Math.round((ticks * 100) / s.rules.tuning.fireRate));
+  return lastStage(s) ? Math.max(4, Math.round(tuned * 0.55)) : tuned;
+};
 const crewScore = (s: SkyfireState) => s.pilots.reduce((sum, p) => sum + p.score, 0);
 const flying = (p: Pilot) => !p.out && p.down === 0;
 
 /** A bullet's speed here and now: the base, the house rule, and a little more every wave. */
-const bulletSpeed = (s: SkyfireState, base: number) => Math.max(8, Math.round((base * s.rules.bulletSpeed * (100 + Math.min(90, 4 * rank(s)))) / 10000));
+const bulletSpeed = (s: SkyfireState, base: number) => Math.max(8, Math.round((base * s.rules.bulletSpeed * (100 + Math.min(90, 4 * rank(s))) * (lastStage(s) ? 135 : 100)) / 1000000));
 
 function say(s: SkyfireState, kind: string, x: number, y: number, more: Partial<ArcadeEvent> = {}) {
   if (s.events.length < 80) s.events.push({ kind, x, y, ...more });
@@ -411,6 +423,7 @@ function nextWave(s: SkyfireState) {
     s.banner = { text: `Wave ${wave}`, until: s.tick + 110 };
     let budget = 6 + wave * 3 + (s.seats - 1) * 3;
     if (mode?.waveSize !== undefined) budget = Math.max(2, Math.round((budget * mode.waveSize) / 100));
+    if (lastStage(s)) budget = Math.round(budget * 1.5);
     let at = start;
     const gap = () => pick(60, 105) - Math.min(45, wave * 3);
     while (budget > 0) {
@@ -495,6 +508,7 @@ function spawn(s: SkyfireState, sp: Spawn) {
   let hp = base.hp;
   if (sp.kind === "boss") hp = (Math.round((base.hp + 9000 * Math.max(0, bossCount(s) - 1)) * (10 + 6 * (s.seats - 1))) / 10) * ((s.rules.tuning?.bossHealth ?? 100) / 100);
   else hp = Math.round((hp * (100 + 6 * rank(s)) * (100 + 50 * (s.seats - 1))) / 10000) * ((s.rules.tuning?.toughness ?? 100) / 100);
+  if (lastStage(s)) hp = Math.round(hp * (sp.kind === "boss" ? 3 : 2.5));
   hp = Math.max(1, Math.round(hp));
   const rand = nextRandom(s);
   s.foes.push({ id: s.nextId++, kind: sp.kind, x: sp.x, y: -base.r, vx: sp.vx, vy: sp.vy, r: base.r, hp, max: hp, t: 0, a: sp.a, b: sp.b, cool: 30 + Math.floor(rand() * 90), worth: base.worth, wave: s.wave });
@@ -507,7 +521,7 @@ function hazard(s: SkyfireState) {
   const rand = nextRandom(s);
   const pick = (low: number, high: number) => low + Math.floor(rand() * (high - low + 1));
   const stage = Math.floor((s.wave - 1) / SKYFIRE_STAGE_WAVES) % (SKYFIRE_HAZARDS.length + 1);
-  const kind = SKYFIRE_HAZARDS[stage] ?? SKYFIRE_HAZARDS[pick(0, SKYFIRE_HAZARDS.length - 1)]!;
+  const kind = (lastStage(s) ? undefined : SKYFIRE_HAZARDS[stage]) ?? SKYFIRE_HAZARDS[pick(0, SKYFIRE_HAZARDS.length - 1)]!;
   const r = rank(s);
   const put = (x: number, y: number, vx: number, vy: number, a = 0) => {
     if (s.foes.length >= MAX_FOES) return;
@@ -960,7 +974,7 @@ function step(s: SkyfireState, inputs: readonly (SkyfireInput | null | undefined
 
   if (s.hazardAt && s.tick >= s.hazardAt) {
     hazard(s);
-    s.hazardAt = s.tick + Math.round((HAZARD_GAP * 100) / (s.rules.tuning?.hazards ?? 100));
+    s.hazardAt = s.tick + Math.round(((lastStage(s) ? 180 : HAZARD_GAP) * 100) / (s.rules.tuning?.hazards ?? 100));
   }
 
   // Foes.
