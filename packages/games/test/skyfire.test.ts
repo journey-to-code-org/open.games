@@ -2,7 +2,7 @@
 // (chains, grazes, medals, perfect waves), extra ships, and that a boss turns up on the fifth wave.
 import { mulberry32 } from "@journey-to-code/rules";
 import { describe, expect, it } from "vitest";
-import { SKYFIRE_FIELD, SKYFIRE_PRESETS, SKYFIRE_SPEED, SKYFIRE_WELL_REACH, skyfire, type SkyfireInput, type SkyfireState } from "../src/index.js";
+import { SKYFIRE_FIELD, SKYFIRE_PRESETS, SKYFIRE_SPEED, SKYFIRE_WAVE_FOES, SKYFIRE_WELL_REACH, skyfire, type SkyfireInput, type SkyfireState } from "../src/index.js";
 
 const ARCADE = SKYFIRE_PRESETS[0]!;
 const still: SkyfireInput = { dx: 0, dy: 0, fire: false, bomb: false };
@@ -399,6 +399,103 @@ describe("Shitstorm (skyfire)", () => {
       }
     }
     for (const kind of ["seeker", "weaver", "splitter", "well"]) expect(seen, kind).toContain(kind);
+  });
+
+  describe("a mode of somebody's own", () => {
+    const custom = (tuning: unknown) => skyfire.normalize({ id: "house", name: "House mode", lives: 3, bombs: 3, bulletSpeed: 100, extends: true, tuning });
+    /** What a wave brings under some rules, over a dozen seeds. */
+    const coming = (rules: ReturnType<typeof custom>, wave: number) => {
+      const kinds: string[] = [];
+      for (let seed = 1; seed <= 12; seed++) {
+        const s = skyfire.newGame(rules, 1, seed);
+        skyfire.step(s, []);
+        s.wave = wave - 1;
+        s.queue = [];
+        s.foes = [];
+        s.clearedAt = 1;
+        s.tick += 100;
+        skyfire.step(s, []);
+        kinds.push(...s.queue.map((q) => q.kind), ...s.foes.map((f) => f.kind));
+      }
+      return kinds;
+    };
+
+    it("leaves the game's own rules exactly as they were: no tuning, no field", () => {
+      for (const preset of SKYFIRE_PRESETS) {
+        expect("tuning" in skyfire.normalize(preset)).toBe(false);
+        expect(skyfire.normalize({ ...preset, tuning: {} })).toEqual(preset);
+        expect(skyfire.normalize({ ...preset, tuning: { nonsense: 4, foes: { dragon: { on: true } } } })).toEqual(preset);
+      }
+    });
+
+    it("keeps every number whole and in range, and never passes for one of the game's own", () => {
+      const rules = skyfire.normalize({ ...ARCADE, tuning: { toughness: 9999, ramp: -5, power: 2.6, bossEvery: 1, foes: { well: { from: 99, often: 1 }, drone: { on: false } } } });
+      expect(rules.tuning).toEqual({ toughness: 400, ramp: 0, power: 3, bossEvery: 2, foes: { drone: { on: false }, well: { from: 30, often: 10 } } });
+      expect(rules.name).toBe("Custom");
+      expect(rules.id).toBe("custom");
+      expect(skyfire.validate(rules)).toEqual([]);
+      expect(skyfire.validate({ ...rules, tuning: { toughness: 9999 } })).not.toEqual([]);
+      expect(custom({ power: 4 }).name).toBe("House mode");
+    });
+
+    it("brings only the foes that are switched on, from the wave it says", () => {
+      const only = custom({ foes: Object.fromEntries(SKYFIRE_WAVE_FOES.map((kind) => [kind, { on: kind === "seeker" || kind === "well", from: 1 }])) });
+      const kinds = new Set(coming(only, 1));
+      expect([...kinds].sort()).toEqual(["seeker", "well"]);
+      const late = custom({ foes: { seeker: { from: 20 }, weaver: { on: false }, splitter: { on: false }, well: { on: false } } });
+      expect(coming(late, 12)).not.toContain("seeker");
+      expect(coming(late, 12)).not.toContain("weaver");
+    });
+
+    it("brings more of what is asked for more often", () => {
+      const share = (often: number) => {
+        const kinds = coming(custom({ foes: { dart: { often } } }), 6);
+        return kinds.filter((kind) => kind === "dart").length / kinds.length;
+      };
+      expect(share(500)).toBeGreaterThan(share(100));
+      expect(share(100)).toBeGreaterThan(share(10));
+    });
+
+    it("makes waves bigger or smaller, foes tougher, and the guns fire more or less often", () => {
+      expect(coming(custom({ waveSize: 300 }), 4).length).toBeGreaterThan(coming(custom({ waveSize: 100 }), 4).length);
+      expect(coming(custom({ waveSize: 50 }), 4).length).toBeLessThan(coming(custom({ waveSize: 100 }), 4).length);
+      const hp = (toughness: number) => {
+        const s = skyfire.newGame(custom({ toughness, foes: { drone: { often: 100 } } }), 1, 3);
+        for (let t = 0; t < 400 && !s.foes.length; t++) skyfire.step(s, []);
+        return s.foes[0]!.max;
+      };
+      expect(hp(200)).toBe(hp(100) * 2);
+      const shots = (fireRate: number) => {
+        const s = quiet(1, custom({ fireRate }));
+        s.pilots[0]!.ghost = 1e6;
+        s.foes.push({ id: s.nextId++, kind: "gunship", x: 3000, y: 2000, vx: 0, vy: 0, r: 340, hp: 1e6, max: 1e6, t: 0, a: 1000, b: 0, cool: 1, worth: 0, wave: -1 });
+        for (let t = 0; t < 600; t++) skyfire.step(s, [still]);
+        return s.nextId;
+      };
+      expect(shots(250)).toBeGreaterThan(shots(100));
+      expect(shots(100)).toBeGreaterThan(shots(50));
+    });
+
+    it("sends the boss when the mode says, or never", () => {
+      const third = skyfire.newGame(custom({ bossEvery: 3 }), 1, 4);
+      skyfire.step(third, []);
+      third.wave = 2;
+      third.queue = [];
+      third.foes = [];
+      third.clearedAt = 1;
+      third.tick += 100;
+      skyfire.step(third, []);
+      expect(third.queue.map((q) => q.kind)).toEqual(["boss"]);
+      expect(skyfire.view(third).stage).toBe("Wave 3 · Boss");
+      expect(coming(custom({ bossEvery: 0 }), 5)).not.toContain("boss");
+      expect(coming(custom({ bossEvery: 0 }), 10)).not.toContain("boss");
+    });
+
+    it("starts a ship with the guns it says, and gives the first extra ship when it says", () => {
+      const s = skyfire.newGame(custom({ power: 4, firstExtend: 50 }), 1, 1);
+      expect(s.pilots[0]!.power).toBe(4);
+      expect(s.nextExtend).toBe(50_000);
+    });
   });
 
   it("gets harder: later waves bring more, and faster", () => {
