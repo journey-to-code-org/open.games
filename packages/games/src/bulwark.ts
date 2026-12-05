@@ -34,6 +34,14 @@ const BREATH = RATE * 12;
 const FIRST_BREATH = RATE * 20;
 const TONES = ["blue", "red", "green", "gold"];
 
+/**
+ * How the game is played. Classic: the road is the road, towers stand beside it, and nothing touches
+ * a tower. Siege: towers may stand on the road too, and the waves fight back: some smash towers,
+ * some lay new road, and they all find their own way down (see "Siege" below).
+ */
+export type BulwarkMode = "classic" | "siege";
+export const BULWARK_MODES: BulwarkMode[] = ["classic", "siege"];
+
 export interface BulwarkRules extends BaseRules {
   /** How many may get through. */
   lives: number;
@@ -43,14 +51,29 @@ export interface BulwarkRules extends BaseRules {
   toughness: number;
   /** Gold in the bank earns 4% at the start of each wave (150 at most). */
   interest: boolean;
+  /** Classic, or Siege. Rules saved before there were modes are Classic. */
+  mode: BulwarkMode;
 }
 
 export const BULWARK_PRESETS: BulwarkRules[] = [
-  { id: "standard", name: "Standard", lives: 20, gold: 220, toughness: 100, interest: true },
-  { id: "gentle", name: "Gentle", lives: 30, gold: 300, toughness: 80, interest: true },
-  { id: "grim", name: "Grim", lives: 10, gold: 200, toughness: 125, interest: true },
-  { id: "lastgate", name: "Last gate", lives: 1, gold: 260, toughness: 100, interest: false },
+  { id: "standard", name: "Standard", lives: 20, gold: 220, toughness: 100, interest: true, mode: "classic" },
+  { id: "gentle", name: "Gentle", lives: 30, gold: 300, toughness: 80, interest: true, mode: "classic" },
+  { id: "grim", name: "Grim", lives: 10, gold: 200, toughness: 125, interest: true, mode: "classic" },
+  { id: "lastgate", name: "Last gate", lives: 1, gold: 260, toughness: 100, interest: false, mode: "classic" },
+  { id: "siege", name: "Siege", lives: 20, gold: 300, toughness: 100, interest: true, mode: "siege" },
 ];
+
+// ---- How many towers ----------------------------------------------------------------------------
+//
+// No rule has ever capped how many towers a player builds: what capped it was room, every square
+// that is not road. These are the numbers that do bound it (see DESIGN-CHANGES.md for old and new).
+
+/** Siege only: towers may stand on road squares too, as long as a way down is left open. Classic keeps them off the road. */
+export const BULWARK_BUILD_ON_ROAD: Record<BulwarkMode, boolean> = { classic: false, siege: true };
+/** The computer player stops putting up new towers and turns to upgrading once there are this many (was 26). */
+export const BULWARK_BOT_UPGRADE_AT = 36;
+/** The computer player builds no more than this many towers, whatever its gold (was 60). */
+export const BULWARK_BOT_MAX_TOWERS = 90;
 
 export type TowerKind = "dart" | "mortar" | "frost" | "tesla" | "sniper";
 export const BULWARK_TOWERS: TowerKind[] = ["dart", "mortar", "frost", "tesla", "sniper"];
@@ -75,6 +98,8 @@ interface Level {
   cool: number;
   /** Mortar: how far the blast reaches. Tesla: how many it jumps to. Frost: speed left, in tenths. */
   extra: number;
+  /** How much it can take before it falls. Only Siege's smashers ever hurt a tower. */
+  hp: number;
 }
 const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; levels: [Level, Level, Level] }> = {
   dart: {
@@ -82,9 +107,9 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
     hint: "Cheap and quick, one target at a time. Armour shrugs most of it off.",
     tone: "green",
     levels: [
-      { cost: 50, range: 1400, dmg: 9, cool: 18, extra: 0 },
-      { cost: 50, range: 1500, dmg: 17, cool: 16, extra: 0 },
-      { cost: 110, range: 1700, dmg: 32, cool: 13, extra: 0 },
+      { cost: 50, range: 1400, dmg: 9, cool: 18, extra: 0, hp: 150 },
+      { cost: 50, range: 1500, dmg: 17, cool: 16, extra: 0, hp: 240 },
+      { cost: 110, range: 1700, dmg: 32, cool: 13, extra: 0, hp: 380 },
     ],
   },
   mortar: {
@@ -92,9 +117,9 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
     hint: "A slow shell that hits everything near where it lands. Cannot hit flyers.",
     tone: "orange",
     levels: [
-      { cost: 120, range: 1800, dmg: 38, cool: 84, extra: 550 },
-      { cost: 120, range: 2000, dmg: 70, cool: 78, extra: 600 },
-      { cost: 250, range: 2200, dmg: 130, cool: 70, extra: 700 },
+      { cost: 120, range: 1800, dmg: 38, cool: 84, extra: 550, hp: 260 },
+      { cost: 120, range: 2000, dmg: 70, cool: 78, extra: 600, hp: 400 },
+      { cost: 250, range: 2200, dmg: 130, cool: 70, extra: 700, hp: 620 },
     ],
   },
   frost: {
@@ -102,9 +127,9 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
     hint: "Slows everything in reach, flyers too. Hardly hurts.",
     tone: "teal",
     levels: [
-      { cost: 90, range: 1100, dmg: 2, cool: 30, extra: 6 },
-      { cost: 90, range: 1300, dmg: 4, cool: 30, extra: 5 },
-      { cost: 190, range: 1500, dmg: 8, cool: 30, extra: 4 },
+      { cost: 90, range: 1100, dmg: 2, cool: 30, extra: 6, hp: 180 },
+      { cost: 90, range: 1300, dmg: 4, cool: 30, extra: 5, hp: 290 },
+      { cost: 190, range: 1500, dmg: 8, cool: 30, extra: 4, hp: 450 },
     ],
   },
   tesla: {
@@ -112,9 +137,9 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
     hint: "Lightning that jumps from one to the next, straight through armour.",
     tone: "purple",
     levels: [
-      { cost: 160, range: 1300, dmg: 14, cool: 26, extra: 3 },
-      { cost: 160, range: 1400, dmg: 22, cool: 24, extra: 4 },
-      { cost: 330, range: 1500, dmg: 34, cool: 22, extra: 6 },
+      { cost: 160, range: 1300, dmg: 14, cool: 26, extra: 3, hp: 200 },
+      { cost: 160, range: 1400, dmg: 22, cool: 24, extra: 4, hp: 330 },
+      { cost: 330, range: 1500, dmg: 34, cool: 22, extra: 6, hp: 500 },
     ],
   },
   sniper: {
@@ -122,22 +147,56 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
     hint: "Reaches across the field and picks the strongest. Slow to reload.",
     tone: "gold",
     levels: [
-      { cost: 140, range: 3200, dmg: 90, cool: 110, extra: 0 },
-      { cost: 140, range: 3600, dmg: 180, cool: 104, extra: 0 },
-      { cost: 290, range: 4000, dmg: 360, cool: 96, extra: 0 },
+      { cost: 140, range: 3200, dmg: 90, cool: 110, extra: 0, hp: 160 },
+      { cost: 140, range: 3600, dmg: 180, cool: 104, extra: 0, hp: 260 },
+      { cost: 290, range: 4000, dmg: 360, cool: 96, extra: 0, hp: 400 },
     ],
   },
 };
 
-type CreepKind = "grunt" | "runner" | "swarm" | "brute" | "flyer" | "boss";
-const CREEPS: Record<CreepKind, { hp: number; speed: number; bounty: number; armour: number; r: number; lives: number; tone: string; from: number; plural: string }> = {
-  grunt: { hp: 60, speed: 14, bounty: 6, armour: 0, r: 150, lives: 1, tone: "red", from: 1, plural: "grunts" },
-  runner: { hp: 36, speed: 26, bounty: 6, armour: 0, r: 120, lives: 1, tone: "orange", from: 2, plural: "runners" },
-  swarm: { hp: 16, speed: 19, bounty: 3, armour: 0, r: 90, lives: 1, tone: "pink", from: 3, plural: "swarmers" },
-  brute: { hp: 340, speed: 9, bounty: 22, armour: 4, r: 210, lives: 2, tone: "grey", from: 5, plural: "brutes" },
-  flyer: { hp: 70, speed: 18, bounty: 10, armour: 0, r: 140, lives: 1, tone: "blue", from: 7, plural: "flyers" },
-  boss: { hp: 3200, speed: 7, bounty: 220, armour: 5, r: 320, lives: 10, tone: "crimson", from: 10, plural: "bosses" },
+export type CreepKind = "grunt" | "runner" | "swarm" | "brute" | "flyer" | "boss";
+export interface CreepData {
+  hp: number;
+  speed: number;
+  bounty: number;
+  armour: number;
+  r: number;
+  lives: number;
+  tone: string;
+  from: number;
+  plural: string;
+  /**
+   * Siege only. What one blow does to a tower, on the first wave (more each wave after); 0 for a kind
+   * that never touches a tower. A kind with this smashes towers it passes, and goes through a tower
+   * on its way when that is quicker than going round.
+   */
+  smash: number;
+  /** Siege only. It lays new road where that makes its way down shorter. */
+  roadworks: boolean;
+}
+const CREEPS: Record<CreepKind, CreepData> = {
+  grunt: { hp: 60, speed: 14, bounty: 6, armour: 0, r: 150, lives: 1, tone: "red", from: 1, plural: "grunts", smash: 0, roadworks: true },
+  runner: { hp: 36, speed: 26, bounty: 6, armour: 0, r: 120, lives: 1, tone: "orange", from: 2, plural: "runners", smash: 0, roadworks: false },
+  swarm: { hp: 16, speed: 19, bounty: 3, armour: 0, r: 90, lives: 1, tone: "pink", from: 3, plural: "swarmers", smash: 0, roadworks: false },
+  brute: { hp: 340, speed: 9, bounty: 22, armour: 4, r: 210, lives: 2, tone: "grey", from: 5, plural: "brutes", smash: 12, roadworks: false },
+  flyer: { hp: 70, speed: 18, bounty: 10, armour: 0, r: 140, lives: 1, tone: "blue", from: 7, plural: "flyers", smash: 0, roadworks: false },
+  boss: { hp: 3200, speed: 7, bounty: 220, armour: 5, r: 320, lives: 10, tone: "crimson", from: 10, plural: "bosses", smash: 60, roadworks: false },
 };
+/** Every kind that comes down the field and what it does, for tuning and for tests. Read only. */
+export const BULWARK_CREEPS: Readonly<Record<CreepKind, Readonly<CreepData>>> = CREEPS;
+
+// ---- Siege's numbers ----------------------------------------------------------------------------
+
+/** Ticks between one blow at a tower and the next. */
+const SMASH_COOL = 90;
+/** How near a smasher must be to a tower's middle to hit it in passing: the squares straight beside it, not the corners. */
+const SMASH_REACH = 560;
+/** Ticks to lay one square of road. */
+export const BULWARK_ROAD_TICKS = 240;
+/** How many pieces of roadworks may be going on at once, across the whole field. */
+export const BULWARK_ROAD_CREWS = 1;
+/** The most squares of new road one piece of roadworks lays. */
+export const BULWARK_ROAD_REACH = 4;
 
 interface Tower {
   id: number;
@@ -153,11 +212,14 @@ interface Tower {
   seat: number;
   /** Which way it last fired, for drawing. */
   aim: number;
+  /** What it can still take, and the most it can (Siege's smashers are the only thing that hurt it). */
+  hp: number;
+  maxHp: number;
 }
 interface Creep {
   id: number;
   kind: CreepKind;
-  /** How far along its way it is, in field units. */
+  /** How far along its way it is, in field units. In Siege, for a walker: how near the gate, worked out each tick. */
   d: number;
   hp: number;
   max: number;
@@ -165,6 +227,17 @@ interface Creep {
   slow: number;
   slowTo: number;
   bounty: number;
+  /** Siege, walkers only: where it is, in field units, */
+  x?: number;
+  y?: number;
+  /** the square it is walking to (−1: out through the gate), */
+  to?: number;
+  /** ticks until it can strike a tower again, and how hard it strikes (0: never), */
+  hold?: number;
+  smash?: number;
+  /** and, for a kind that lays road, the squares it means to lay, the first being laid now, with the ticks it has left. */
+  plan?: number[];
+  work?: number;
 }
 interface Spawn {
   at: number;
@@ -179,6 +252,10 @@ export interface BulwarkState {
   phase: "play" | "over";
   /** The road, as cells (row × 12 + col), from the top of the field to the bottom. */
   road: number[];
+  /** Siege: squares of road the waves have laid, in the order they were laid. Always empty in Classic. */
+  laid: number[];
+  /** Siege: one more every time the ground changes (a tower up or down, road laid), so the ways down are worked out again. */
+  ways: number;
   /** The wave that is on now, or the last that was. */
   wave: number;
   /** What is still to come on of the wave that is on. */
@@ -271,6 +348,8 @@ function flightLength(wp: readonly [number, number][]) {
 
 /** Where a creep is. Walkers are on the road; flyers go straight over everything. */
 function place(c: Creep, wp: readonly [number, number][], flight: number): [number, number] {
+  // Siege's walkers keep where they are themselves.
+  if (c.x !== undefined) return [c.x, c.y!];
   if (c.kind === "flyer") {
     const [ax, ay] = wp[0]!;
     const [bx, by] = wp[wp.length - 1]!;
@@ -361,7 +440,321 @@ function spawn(s: BulwarkState, kind: CreepKind) {
   const n = s.wave - 1;
   // Tougher every wave, and faster than the gold comes in: sooner or later the gate falls.
   const hp = Math.max(1, Math.round((base.hp * (100 + 12 * n + 2 * n * n) * s.rules.toughness) / 10_000));
-  s.creeps.push({ id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty: base.bounty + Math.floor((base.bounty * n) / 12) });
+  const c: Creep = { id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty: base.bounty + Math.floor((base.bounty * n) / 12) };
+  if (siege(s) && kind !== "flyer") {
+    // In above the road's first square, as in Classic, and from there its own way down.
+    const [x] = cellCentre(ENTRY(s));
+    Object.assign(c, { x, y: -CELL / 2, to: ENTRY(s), hold: 0, smash: smashOf(s, kind) });
+  }
+  s.creeps.push(c);
+}
+
+// ---- Siege: the ways down -----------------------------------------------------------------------
+//
+// In Siege a walker is not tied to the road as it was laid: it walks from square to square, on road
+// (the first road and any the waves have laid), towards the gate, the way a shared map of distances
+// says. The maps are worked out once each time the ground changes (`ways` goes up) and kept beside
+// the state, never in it, so nothing is worked out per creep per tick:
+//
+//   - `walk`: squares to the gate for one who goes round towers. A tower on a road square blocks it.
+//   - `smash` (one for each kind that smashes): ticks to the gate for one who may go through a tower
+//     instead, a tower costing the ticks it takes that kind to knock it down. It goes through only
+//     where that is quicker than going round.
+//   - `goal`: squares to the gate along road, towers or not: how near the gate a walker is, for the
+//     towers to pick the one furthest along.
+//
+// Every walker steps only to a square strictly nearer the gate by its own map, so it can't go back
+// and forth; a tower can't go up where it would leave a walker with no way down, so none is ever
+// stuck; and the gate can always be reached, so a game can always end.
+
+const FAR = 1_000_000_000;
+const ENTRY = (s: BulwarkState) => s.road[0]!;
+const EXIT = (s: BulwarkState) => s.road[s.road.length - 1]!;
+const siege = (s: BulwarkState) => s.rules.mode === "siege";
+/** The squares next to a square, in a fixed order: down, left, right, up. */
+function around(cell: number): number[] {
+  const col = cell % COLS;
+  const row = Math.floor(cell / COLS);
+  const out: number[] = [];
+  if (row < ROWS - 1) out.push(cell + COLS);
+  if (col > 0) out.push(cell - 1);
+  if (col < COLS - 1) out.push(cell + 1);
+  if (row > 0) out.push(cell - COLS);
+  return out;
+}
+const cellCentre = (cell: number): [number, number] => centre(cell % COLS, Math.floor(cell / COLS));
+/** Ticks it takes a kind to knock a tower with `hp` down, a blow every SMASH_COOL. */
+const smashTicks = (hp: number, blow: number) => Math.ceil(hp / Math.max(1, blow)) * SMASH_COOL;
+
+interface Ways {
+  ways: number;
+  road: Uint8Array;
+  tower: Int32Array;
+  walk: Int32Array;
+  goal: Int32Array;
+  smash: Map<CreepKind, Int32Array>;
+}
+const kept = new WeakMap<BulwarkState, Ways>();
+
+/** Squares to the gate, one a step, over road squares `open` says may be walked. */
+function stepsToGate(s: BulwarkState, road: Uint8Array, open: (cell: number) => boolean): Int32Array {
+  const dist = new Int32Array(COLS * ROWS).fill(FAR);
+  const exit = EXIT(s);
+  if (!open(exit)) return dist;
+  dist[exit] = 0;
+  const queue = [exit];
+  for (let i = 0; i < queue.length; i++) {
+    const at = queue[i]!;
+    for (const n of around(at)) {
+      if (!road[n] || dist[n] !== FAR || !open(n)) continue;
+      dist[n] = dist[at]! + 1;
+      queue.push(n);
+    }
+  }
+  return dist;
+}
+
+/** Ticks to the gate for a kind that smashes, towers costing what they take to knock down. */
+function ticksToGate(s: BulwarkState, road: Uint8Array, tower: Int32Array, kind: CreepKind): Int32Array {
+  const dist = new Int32Array(COLS * ROWS).fill(FAR);
+  const done = new Uint8Array(COLS * ROWS);
+  const exit = EXIT(s);
+  // dist[c]: ticks from the middle of c (anything that stood on c already down) to out through the
+  // gate. Stepping from n into its neighbour m costs `entering(m)`: the walk, and the tower on m.
+  dist[exit] = Math.ceil(CELL / CREEPS[kind].speed);
+  // A plain Dijkstra: 192 squares, so picking the nearest by looking at them all is cheap enough.
+  for (;;) {
+    let at = -1;
+    for (let c = 0; c < dist.length; c++) if (!done[c] && road[c] && dist[c]! < FAR && (at < 0 || dist[c]! < dist[at]!)) at = c;
+    if (at < 0) break;
+    done[at] = 1;
+    const into = dist[at]! + entering(s, tower, kind, at);
+    for (const n of around(at)) if (road[n] && !done[n] && into < dist[n]!) dist[n] = into;
+  }
+  return dist;
+}
+/** Ticks for a kind that smashes to step into `cell`'s middle: the walk, and knocking down what stands there. */
+function entering(s: BulwarkState, tower: Int32Array, kind: CreepKind, cell: number): number {
+  const walk = Math.ceil(CELL / CREEPS[kind].speed);
+  const t = tower[cell]!;
+  return t >= 0 ? walk + smashTicks(s.towers[t]!.hp, smashOf(s, kind)) : walk;
+}
+
+/** What a kind's blow does on this wave: a little more every wave, like everything else. */
+const smashOf = (s: BulwarkState, kind: CreepKind) => {
+  const n = Math.max(0, s.wave - 1);
+  return Math.round((CREEPS[kind].smash * (100 + 6 * n)) / 100);
+};
+
+function waysOf(s: BulwarkState): Ways {
+  const have = kept.get(s);
+  if (have && have.ways === s.ways) return have;
+  const road = new Uint8Array(COLS * ROWS);
+  for (const c of s.road) road[c] = 1;
+  for (const c of s.laid) road[c] = 1;
+  const tower = new Int32Array(COLS * ROWS).fill(-1);
+  s.towers.forEach((t, i) => (tower[t.row * COLS + t.col] = i));
+  const ways: Ways = {
+    ways: s.ways,
+    road,
+    tower,
+    walk: stepsToGate(s, road, (c) => tower[c]! < 0),
+    goal: stepsToGate(s, road, () => true),
+    smash: new Map(),
+  };
+  for (const kind of Object.keys(CREEPS) as CreepKind[]) if (CREEPS[kind].smash > 0) ways.smash.set(kind, ticksToGate(s, road, tower, kind));
+  kept.set(s, ways);
+  return ways;
+}
+/** The ground changed: work the ways down out again when next they are wanted. */
+const groundChanged = (s: BulwarkState) => void (s.ways++, kept.delete(s));
+
+/** The square a walker is in: the one it is walking to, or the one it is in the middle of. */
+const squareOf = (c: Creep) => (c.to !== undefined && c.to >= 0 ? c.to : -1);
+
+/**
+ * Would a tower on `cell` leave every walker that can't smash a way down? The road's way in must
+ * still reach the gate, and so must the square every such walker is on or walking to.
+ */
+function leavesAWay(s: BulwarkState, cell: number): boolean {
+  const w = waysOf(s);
+  const walk = stepsToGate(s, w.road, (c) => c !== cell && w.tower[c]! < 0);
+  if (walk[ENTRY(s)]! >= FAR) return false;
+  for (const c of s.creeps) {
+    if (c.kind === "flyer" || (c.smash ?? 0) > 0) continue;
+    const sq = squareOf(c);
+    if (sq >= 0 && walk[sq]! >= FAR) return false;
+  }
+  return true;
+}
+
+/** A walker's square is taken by a creep standing on or walking into it. */
+const trodden = (s: BulwarkState, cell: number) => s.creeps.some((c) => c.kind !== "flyer" && (squareOf(c) === cell || (c.x !== undefined && Math.floor(c.y! / CELL) * COLS + Math.floor(c.x / CELL) === cell && c.y! >= 0)));
+
+/**
+ * Roadworks. A kind that lays road, standing in the middle of road square `here`, looks for a
+ * shorter way to the gate that it could lay: up to BULWARK_ROAD_REACH squares of bare ground (no
+ * tower, nobody else's roadworks), from `here` to a road square that is open and nearer the gate.
+ * It counts only if the whole way, new road and old, is strictly fewer squares than the way it
+ * has. The shortest such way wins (then the one with less to lay, then the first found).
+ */
+function planRoad(s: BulwarkState, here: number, w: Ways): number[] | null {
+  const now = w.walk[here]!;
+  if (now >= FAR) return null;
+  const taken = new Set<number>();
+  let crews = 0;
+  for (const c of s.creeps) {
+    if (c.plan?.length) crews++;
+    for (const p of c.plan ?? []) taken.add(p);
+  }
+  if (crews >= BULWARK_ROAD_CREWS) return null;
+  const ground = (cell: number) => !w.road[cell] && w.tower[cell]! < 0 && !taken.has(cell);
+  const from = new Map<number, number>([[here, -1]]);
+  let edge = [here];
+  let best: { total: number; laid: number; end: number } | null = null;
+  for (let depth = 1; depth <= BULWARK_ROAD_REACH && edge.length; depth++) {
+    const next: number[] = [];
+    for (const at of edge) {
+      for (const g of around(at)) {
+        if (from.has(g) || !ground(g)) continue;
+        from.set(g, at);
+        next.push(g);
+        for (const r of around(g)) {
+          if (r === here || !w.road[r] || w.tower[r]! >= 0 || w.walk[r]! >= FAR) continue;
+          const total = depth + 1 + w.walk[r]!;
+          if (total < now && (!best || total < best.total)) best = { total, laid: depth, end: g };
+        }
+      }
+    }
+    edge = next;
+  }
+  if (!best) return null;
+  const plan: number[] = [];
+  for (let at = best.end; at !== here; at = from.get(at)!) plan.unshift(at);
+  return plan;
+}
+
+/** A tower knocked down: gone, every trace of it, and the ground changes. Nothing is paid back. */
+function wreck(s: BulwarkState, t: Tower) {
+  const [x, y] = centre(t.col, t.row);
+  s.towers = s.towers.filter((o) => o !== t);
+  groundChanged(s);
+  say(s, "tower-down", x, y, { seat: t.seat, tone: TOWERS[t.kind].tone, text: `${TOWERS[t.kind].label} lost` });
+}
+
+/** A blow at a tower. */
+function strike(s: BulwarkState, c: Creep, t: Tower) {
+  const blow = c.smash ?? 0;
+  if (blow <= 0) return;
+  c.hold = SMASH_COOL;
+  t.hp = Math.max(0, t.hp - blow);
+  const [x, y] = centre(t.col, t.row);
+  say(s, "struck", c.x ?? x, c.y ?? y, { to: [x, y], amount: Math.round((t.hp * 1000) / t.maxHp), tone: TOWERS[t.kind].tone });
+  if (t.hp <= 0) wreck(s, t);
+}
+
+/**
+ * A walker in the middle of square `here` decides where next: the next square of its roadworks,
+ * or a square strictly nearer the gate by its own map. Returns the square to walk to, -1 for out
+ * through the gate, or null to stay where it is this tick (laying road, smashing what is in the
+ * way, or, which the rules above keep from ever happening, nowhere to go).
+ */
+function decide(s: BulwarkState, c: Creep, here: number): number | null {
+  const w = waysOf(s);
+  const data = CREEPS[c.kind];
+  // Roadworks first: lay the next square, then walk onto it.
+  if (data.roadworks && !c.plan?.length) {
+    const plan = planRoad(s, here, w);
+    if (plan) {
+      c.plan = plan;
+      c.work = BULWARK_ROAD_TICKS;
+      say(s, "roadworks", ...cellCentre(plan[0]!), { amount: plan.length });
+    }
+  }
+  if (c.plan?.length) {
+    const next = c.plan[0]!;
+    if (w.tower[next]! >= 0 || !around(here).includes(next)) {
+      // Built over, or it lost its place: give it up.
+      c.plan = undefined;
+      c.work = undefined;
+    } else if (w.road[next]) {
+      c.plan.shift();
+      if (!c.plan.length) c.plan = c.work = undefined;
+      else c.work = BULWARK_ROAD_TICKS;
+      return next;
+    } else {
+      c.work = (c.work ?? BULWARK_ROAD_TICKS) - 1;
+      if (c.work > 0) return null;
+      s.laid.push(next);
+      groundChanged(s);
+      say(s, "laid", ...cellCentre(next), { amount: c.plan.length - 1 });
+      return null; // walked onto next tick, once the ground is worked out again
+    }
+  }
+  if (here === EXIT(s)) {
+    // The gate: through it, unless a tower stands in it, and then only a smasher gets out.
+    return -1;
+  }
+  const blow = c.smash ?? 0;
+  const map = blow > 0 ? w.smash.get(c.kind)! : w.walk;
+  // Only ever a square strictly nearer by its own map (so it can't go back and forth), and of
+  // those the cheapest to step into and on from.
+  const cost = (n: number) => (blow > 0 ? entering(s, w.tower, c.kind, n) : 0) + map[n]!;
+  let best = -1;
+  for (const n of around(here)) {
+    if (!w.road[n] || map[n]! >= FAR || (blow <= 0 && w.tower[n]! >= 0)) continue;
+    if (map[n]! < map[here]! && (best < 0 || cost(n) < cost(best))) best = n;
+  }
+  if (best < 0) return null;
+  const standing = w.tower[best]!;
+  if (standing >= 0) {
+    // In the way, and quicker to go through: knock it down first.
+    if ((c.hold ?? 0) <= 0) strike(s, c, s.towers[standing]!);
+    return null;
+  }
+  return best;
+}
+
+/** One tick of a walker in Siege. False once it is through the gate. */
+function walkSiege(s: BulwarkState, c: Creep): boolean {
+  const data = CREEPS[c.kind];
+  if ((c.hold ?? 0) > 0) c.hold!--;
+  let budget = c.slow > 0 ? Math.max(1, Math.floor((data.speed * c.slowTo) / 10)) : data.speed;
+  for (let leg = 0; leg < 3 && budget > 0; leg++) {
+    const to = c.to!;
+    const [tx, ty] = to >= 0 ? cellCentre(to) : [c.x!, H + CELL / 2];
+    const gap = Math.abs(tx - c.x!) + Math.abs(ty - c.y!);
+    const go = Math.min(gap, budget);
+    c.x! += Math.sign(tx - c.x!) * Math.min(go, Math.abs(tx - c.x!));
+    c.y! += Math.sign(ty - c.y!) * Math.min(go, Math.abs(ty - c.y!));
+    budget -= go;
+    if (go < gap) break;
+    if (to < 0) return false;
+    const next = decide(s, c, to);
+    if (next === null) break;
+    c.to = next;
+  }
+  // Smashers hit what they pass: the nearest tower in reach, without stopping.
+  if ((c.smash ?? 0) > 0 && (c.hold ?? 0) <= 0) {
+    let near: Tower | null = null;
+    let nearD = SMASH_REACH * SMASH_REACH + 1;
+    for (const t of s.towers) {
+      const [x, y] = centre(t.col, t.row);
+      const d = (x - c.x!) * (x - c.x!) + (y - c.y!) * (y - c.y!);
+      if (d < nearD || (d === nearD && near && t.id < near.id)) {
+        near = t;
+        nearD = d;
+      }
+    }
+    if (near) strike(s, c, near);
+  }
+  // How near the gate, for the towers: further along is a bigger number, as in Classic.
+  const w = waysOf(s);
+  const sq = c.to! >= 0 ? c.to! : EXIT(s);
+  const [sx, sy] = cellCentre(sq);
+  const rest = (c.to! < 0 ? 0 : (w.goal[sq]! >= FAR ? COLS * ROWS : w.goal[sq]!) + 1) * CELL + Math.abs(sx - c.x!) + Math.abs(sy - c.y!);
+  c.d = Math.max(0, COLS * ROWS * CELL - rest);
+  return c.y! < H + CELL / 2;
 }
 
 // ---- Commands ------------------------------------------------------------------------------------
@@ -376,11 +769,17 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
   const standing = towerAt(s, input.col, input.row);
   if (input.cmd === "build") {
     const level = TOWERS[input.kind].levels[0];
-    if (s.road.includes(input.row * COLS + input.col)) return refuse("That's the road");
+    const cell = input.row * COLS + input.col;
+    if (!BULWARK_BUILD_ON_ROAD[s.rules.mode] && s.road.includes(cell)) return refuse("That's the road");
     if (standing) return refuse("Something is there");
     if (s.bank < level.cost) return refuse("Not enough gold");
+    if (siege(s)) {
+      if (trodden(s, cell)) return refuse("Something is in the way");
+      if (waysOf(s).road[cell] && !leavesAWay(s, cell)) return refuse("That would close the way");
+    }
     s.bank -= level.cost;
-    s.towers.push({ id: s.nextId++, kind: input.kind, col: input.col, row: input.row, level: 1, cool: 0, spent: level.cost, seat, aim: 27000 });
+    s.towers.push({ id: s.nextId++, kind: input.kind, col: input.col, row: input.row, level: 1, cool: 0, spent: level.cost, seat, aim: 27000, hp: level.hp, maxHp: level.hp });
+    if (siege(s)) groundChanged(s);
     say(s, "built", x, y, { seat, tone: TOWERS[input.kind].tone });
   } else if (input.cmd === "upgrade") {
     if (!standing) return refuse("Nothing there");
@@ -390,16 +789,22 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     s.bank -= level.cost;
     standing.level++;
     standing.spent += level.cost;
+    // Stronger walls too: what it has taken stays taken.
+    standing.hp += level.hp - standing.maxHp;
+    standing.maxHp = level.hp;
+    if (siege(s)) groundChanged(s);
     say(s, "upgraded", x, y, { seat, amount: standing.level, tone: TOWERS[standing.kind].tone });
   } else if (input.cmd === "sell") {
     if (!standing) return refuse("Nothing there");
+    // A tower that has been hurt sells for less: 70% of what went in, times what is left of it.
     const back = sellValue(standing);
     s.bank += back;
     s.towers = s.towers.filter((t) => t !== standing);
+    if (siege(s)) groundChanged(s);
     say(s, "sold", x, y, { seat, amount: back, text: `+${back}` });
   }
 }
-const sellValue = (t: Tower) => Math.floor((t.spent * 7) / 10);
+const sellValue = (t: Tower) => (t.hp >= t.maxHp ? Math.floor((t.spent * 7) / 10) : Math.floor((t.spent * 7 * t.hp) / (10 * t.maxHp)));
 
 // ---- A tick --------------------------------------------------------------------------------------
 
@@ -438,19 +843,28 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
 
   // Everything walks, or flies. What gets to the end is through the gate.
   const spots = new Map<Creep, [number, number]>();
+  const gate = siege(s);
   s.creeps = s.creeps.filter((c) => {
-    const speed = CREEPS[c.kind].speed;
-    c.d += c.slow > 0 ? Math.max(1, Math.floor((speed * c.slowTo) / 10)) : speed;
-    if (c.slow > 0) c.slow--;
-    if (c.d >= (c.kind === "flyer" ? flight : walk)) {
+    let through: boolean;
+    if (gate && c.x !== undefined) {
+      through = !walkSiege(s, c);
+      if (c.slow > 0) c.slow--;
+    } else {
+      const speed = CREEPS[c.kind].speed;
+      c.d += c.slow > 0 ? Math.max(1, Math.floor((speed * c.slowTo) / 10)) : speed;
+      if (c.slow > 0) c.slow--;
+      through = c.d >= (c.kind === "flyer" ? flight : walk);
+    }
+    if (through) {
       s.lives -= CREEPS[c.kind].lives;
       s.leaked++;
       say(s, "leak", wp[wp.length - 1]![0], H - 150, { amount: CREEPS[c.kind].lives, text: `−${CREEPS[c.kind].lives}` });
       return false;
     }
-    spots.set(c, place(c, wp, flight));
     return true;
   });
+  // Where everything is once all have moved (in Siege a tower knocked down mid-tick changes nothing here).
+  for (const c of s.creeps) spots.set(c, place(c, wp, flight));
 
   // The towers.
   for (const t of s.towers) {
@@ -557,11 +971,13 @@ function buildOf(s: BulwarkState): ArcadeBuild {
     rows: ROWS,
     cell: CELL,
     road: waypoints(s.road),
-    closed: s.road,
+    // In Siege the road may be built on too, where a way down is left: the game says no when it isn't.
+    closed: BULWARK_BUILD_ON_ROAD[s.rules.mode] ? [] : s.road,
+    ...(siege(s) ? { laid: [...s.laid], works: s.creeps.flatMap((c) => (c.plan?.length ? [c.plan[0]!] : [])) } : {}),
     bank: s.bank,
     lives: s.lives,
     shop: BULWARK_TOWERS.map((key) => ({ key, label: TOWERS[key].label, cost: TOWERS[key].levels[0].cost, hint: TOWERS[key].hint, range: TOWERS[key].levels[0].range, tone: TOWERS[key].tone })),
-    built: s.towers.map((t) => ({ id: t.id, col: t.col, row: t.row, key: t.kind, label: TOWERS[t.kind].label, level: t.level, maxLevel: 3, upgrade: TOWERS[t.kind].levels[t.level]?.cost ?? null, sell: sellValue(t), range: levelOf(t).range, seat: t.seat })),
+    built: s.towers.map((t) => ({ id: t.id, col: t.col, row: t.row, key: t.kind, label: TOWERS[t.kind].label, level: t.level, maxLevel: 3, upgrade: TOWERS[t.kind].levels[t.level]?.cost ?? null, sell: sellValue(t), range: levelOf(t).range, seat: t.seat, ...(t.hp < t.maxHp ? { health: Math.round((t.hp * 1000) / t.maxHp) } : {}) })),
     next: s.next && s.phase === "play" ? { wave: s.next.wave, inTicks: Math.max(0, s.next.at - s.tick), bonus: sendBonus(s), preview: preview(s.next.spawns) } : null,
   };
 }
@@ -572,7 +988,7 @@ function view(s: BulwarkState): ArcadeView {
   const things: ArcadeThing[] = [];
   for (const t of s.towers) {
     const [x, y] = centre(t.col, t.row);
-    things.push({ id: t.id, kind: `tower:${t.kind}`, x, y, r: 200, tone: TOWERS[t.kind].tone, angle: t.aim, level: t.level, range: levelOf(t).range, seat: t.seat });
+    things.push({ id: t.id, kind: `tower:${t.kind}`, x, y, r: 200, tone: TOWERS[t.kind].tone, angle: t.aim, level: t.level, range: levelOf(t).range, seat: t.seat, ...(t.hp < t.maxHp ? { health: Math.round((t.hp * 1000) / t.maxHp) } : {}) });
   }
   // Walkers first, flyers over them, the ones nearest the gate on top.
   for (const c of [...s.creeps].sort((a, b) => Number(a.kind === "flyer") - Number(b.kind === "flyer") || a.d - b.d)) {
@@ -626,10 +1042,18 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
   const act = (cmd: BulwarkInput["cmd"], col = 0, row = 0, kind: TowerKind = "dart"): BulwarkInput => ({ n: (s.seen[seat] ?? 0) + 1, cmd, col, row, kind });
   if (rand() < (style.sloppy ?? 0.05) * 0.5) return held;
 
-  const wp = waypoints(s.road);
+  // What it covers: the road, and in Siege the road the waves have laid as well.
+  const wp = [...waypoints(s.road), ...s.laid.map(cellCentre)];
   const mine = s.towers.filter((t) => t.seat === seat);
   const kind = PLAN[s.towers.length % PLAN.length]!;
-  const wantUpgrades = s.towers.length >= 5 + Math.floor(s.wave / 2) || s.towers.length >= 26;
+  // Siege: road being laid is a short cut past everything, so a dart goes where it is being laid.
+  if (siege(s) && s.towers.length < BULWARK_BOT_MAX_TOWERS && s.bank >= TOWERS.dart.levels[0].cost) {
+    for (const c of s.creeps) {
+      const at = c.plan?.[0];
+      if (at !== undefined && !towerAt(s, at % COLS, Math.floor(at / COLS)) && !trodden(s, at)) return act("build", at % COLS, Math.floor(at / COLS), "dart");
+    }
+  }
+  const wantUpgrades = s.towers.length >= 5 + Math.floor(s.wave / 2) || s.towers.length >= BULWARK_BOT_UPGRADE_AT;
   if (!wantUpgrades && s.bank >= TOWERS[kind].levels[0].cost) {
     const range = TOWERS[kind].levels[0].range;
     let best = -1;
@@ -637,7 +1061,7 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
     for (let cell = 0; cell < COLS * ROWS; cell++) {
       const col = cell % COLS;
       const row = Math.floor(cell / COLS);
-      if (s.road.includes(cell) || towerAt(s, col, row)) continue;
+      if (s.road.includes(cell) || s.laid.includes(cell) || towerAt(s, col, row)) continue;
       const [x, y] = centre(col, row);
       let score = 0;
       for (const [px, py] of wp) if ((px - x) * (px - x) + (py - y) * (py - y) <= range * range) score += 10;
@@ -659,12 +1083,12 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
     const can = (mine.length ? mine : s.towers).filter((t) => t.level < 3 && s.bank >= TOWERS[t.kind].levels[t.level]!.cost);
     const pick = can.sort((a, b) => TOWERS[a.kind].levels[a.level]!.cost - TOWERS[b.kind].levels[b.level]!.cost || a.id - b.id)[0];
     if (pick) return act("upgrade", pick.col, pick.row);
-    if (wantUpgrades && s.towers.length < 60 && s.bank >= TOWERS[kind].levels[0].cost + 200) {
+    if (wantUpgrades && s.towers.length < BULWARK_BOT_MAX_TOWERS && s.bank >= TOWERS[kind].levels[0].cost + 200) {
       // Everything it can afford to improve is improved: back to building.
       for (let cell = 0; cell < COLS * ROWS; cell++) {
         const col = cell % COLS;
         const row = Math.floor(cell / COLS);
-        if (s.road.includes(cell) || towerAt(s, col, row)) continue;
+        if (s.road.includes(cell) || s.laid.includes(cell) || towerAt(s, col, row)) continue;
         const [x, y] = centre(col, row);
         if (wp.some(([px, py]) => Math.abs(px - x) + Math.abs(py - y) <= CELL)) return act("build", col, row, kind);
       }
@@ -703,6 +1127,7 @@ function normalize(rules: unknown): BulwarkRules {
     gold: number(given.gold, preset.gold, 100, 1000),
     toughness: number(given.toughness, preset.toughness, 50, 200),
     interest: typeof given.interest === "boolean" ? given.interest : preset.interest,
+    mode: BULWARK_MODES.includes(given.mode as BulwarkMode) ? (given.mode as BulwarkMode) : preset.mode,
   };
 }
 
@@ -717,6 +1142,7 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
   teams: false,
   presets: BULWARK_PRESETS,
   fields: [
+    { key: "mode", label: "Mode", hint: "Classic: towers beside the road, and nothing touches them. Siege: build on the road too, but brutes and bosses smash towers and grunts lay new road", kind: "choice", options: [["classic", "Classic"], ["siege", "Siege"]] },
     { key: "lives", label: "Lives", hint: "How many may get through the gate", kind: "number", min: 1, max: 50 },
     { key: "gold", label: "Starting gold", kind: "choice", options: [[200, "200"], [220, "220"], [260, "260"], [300, "300"], [400, "400"]] },
     { key: "toughness", label: "Waves", kind: "choice", options: [[80, "Softer"], [100, "Normal"], [125, "Tougher"], [150, "Brutal"]] },
@@ -728,6 +1154,7 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
     if (!Number.isInteger(rules.lives) || rules.lives < 1 || rules.lives > 50) problems.push("Lives must be between 1 and 50.");
     if (!Number.isInteger(rules.gold) || rules.gold < 100 || rules.gold > 1000) problems.push("Starting gold must be between 100 and 1,000.");
     if (!Number.isInteger(rules.toughness) || rules.toughness < 50 || rules.toughness > 200) problems.push("Toughness must be between 50% and 200%.");
+    if (!BULWARK_MODES.includes(rules.mode)) problems.push("The mode must be Classic or Siege.");
     return problems;
   },
   describe(rules) {
@@ -738,6 +1165,13 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
       rules.interest ? "Gold in the bank earns 4% at the start of each wave, 150 at most." : "No interest on gold in the bank.",
       "Every wave you hold pays gold, more each time. Every tower can be upgraded twice, and sold for 70% of what went into it.",
       "Every tenth wave is a boss. Flyers ignore the road, and mortars cannot hit them.",
+      ...(rules.mode === "siege"
+        ? [
+            "Siege: towers may go on the road too, so long as a way down is left. Walkers find their own way to the gate.",
+            "Brutes and bosses smash towers they pass, and go straight through one in their way when that is quicker than going round. A tower knocked down is gone, with nothing back.",
+            "Grunts lay new road where it gives them a shorter way down, a square at a time. Anything can walk it, and you can build on it.",
+          ]
+        : []),
     ];
   },
   controls: [
@@ -756,6 +1190,8 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
       tick: 0,
       phase: "play",
       road: [],
+      laid: [],
+      ways: 0,
       wave: 0,
       queue: [],
       next: null,

@@ -109,7 +109,11 @@ export interface ArcadeBuild {
   /** How many more can get through before the game is lost. */
   lives: number;
   shop: { key: string; label: string; cost: number; hint: string; range: number; tone: string }[];
-  built: { id: number; col: number; row: number; key: string; label: string; level: number; maxLevel: number; /** What the next level costs, or null at the top. */ upgrade: number | null; sell: number; range: number; seat: number }[];
+  built: { id: number; col: number; row: number; key: string; label: string; level: number; maxLevel: number; /** What the next level costs, or null at the top. */ upgrade: number | null; sell: number; range: number; seat: number; /** What is left of it, 0 to 1000, when it has been hurt. */ health?: number }[];
+  /** Road laid since the game began (squares, as row × cols + col), for a game whose foes lay it (Tower of Ryan's Siege). */
+  laid?: number[];
+  /** Squares of road being laid now. */
+  works?: number[];
   /** The wave to come: when it comes by itself, what sending it now pays, and what is in it. Null while one is still coming on. */
   next: { wave: number; inTicks: number; bonus: number; preview: string } | null;
 }
