@@ -3,6 +3,19 @@
 The calls made where a request left room, and why, newest first. The screens and sounds are in
 open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
+## Powers, stripes, wild bosses and contracts (0.1.52, same branch)
+
+Asked for: "keep on iterating on more fun and challenging concepts".
+
+- **Powers, in every mode but the Original.** Something to *do* mid-wave besides build. A meteor on a hex, and a blizzard over the field.
+  - Calls: they cost gold that scales with the wave and have long cooldowns (35 and 50 seconds), so they're a save, not a strategy. The meteor lands after a short delay, so aiming it ahead of a crowd is the skill.
+  - Classic gets them too: they are only ever used by a command, so recorded games replay unchanged.
+- **Stripes (Wild): towers that bring things down earn up to three**, each 12% more damage. Call: Wild only, so Classic and Siege balance is untouched. It makes where you build early matter later, and selling a veteran costs something.
+- **A boss at half strength goes wild (Wild)**: faster, and it calls five runners. The moment a boss looks beaten is the moment it gets dangerous.
+- **Contracts (Wild)**: from wave 3, one wave in two comes with optional terms for a bounty: nothing through, build nothing, or clear it in 45 seconds. Calls: optional and never punished beyond losing the bounty; never on a boss wave; one at a time; it pays everyone, as the gold does.
+- **Splitlings no longer inherit an elite's gift** (a fix: they were copied whole from their splitter).
+- **The computer player uses powers** (a blizzard when a crowd nears the gate, a meteor on a crowd of seven or more), so they show up in crew games and replay tests.
+
 ## Structures you can find and use, and elites (0.1.52, branch `feat/bulwark-structures`)
 
 Asked for: "i dont see how to use the wall and other structure types so that needs improved...keep making the game more fun and challenging".

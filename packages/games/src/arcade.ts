@@ -63,6 +63,8 @@ export interface ArcadeThing {
   mark?: string;
   /** A name worth showing over it (Tower of Ryan's nemesis). */
   label?: string;
+  /** Stripes earned (Tower of Ryan's veteran towers): 0 to 3. */
+  rank?: number;
 }
 
 /** One pilot's numbers, for the screen's corners. */
@@ -129,7 +131,7 @@ export interface ArcadeBuild {
    * game, and why (shown, so players know it is there to be had elsewhere).
    */
   shop: { key: string; label: string; cost: number; hint: string; range: number; tone: string; road?: boolean; locked?: string }[];
-  built: { id: number; col: number; row: number; key: string; label: string; level: number; maxLevel: number; /** What the next level costs, or null at the top. */ upgrade: number | null; sell: number; range: number; seat: number; /** What is left of it, 0 to 1000, when it has been hurt. */ health?: number; /** What it makes with the towers beside it, by name ("Shatter"). */ combo?: string }[];
+  built: { id: number; col: number; row: number; key: string; label: string; level: number; maxLevel: number; /** What the next level costs, or null at the top. */ upgrade: number | null; sell: number; range: number; seat: number; /** What is left of it, 0 to 1000, when it has been hurt. */ health?: number; /** What it makes with the towers beside it, by name ("Shatter"). */ combo?: string; /** Stripes earned by what it has brought down, 0 to 3, and how many. */ rank?: number; kills?: number }[];
   /** Road laid since the game began (squares, as row × cols + col), for a game whose foes lay it (Tower of Ryan's Siege). */
   laid?: number[];
   /** Squares of road being laid now. */
@@ -153,6 +155,13 @@ export interface ArcadeBuild {
   raid?: number;
   /** Words for one seat's eyes only (the screen shows each seat its own). Anyone holding the state can read them. */
   secrets?: { seat: number; text: string; /** This seat may raid (where only one can). */ raid?: boolean }[];
+  /**
+   * Powers a seat can call down, each once in a while, for gold (Tower of Ryan): `wait`, ticks until
+   * each seat may use it again (0: ready); `aimed`, it is dropped on a cell, otherwise it is the whole field.
+   */
+  powers?: { key: string; label: string; hint: string; cost: number; tone: string; aimed: boolean; wait: number[] }[];
+  /** A bounty on this wave, paid if it holds (Tower of Ryan's Wild): broken once it can no longer be met. */
+  contract?: { key: string; label: string; hint: string; reward: number; broken: boolean; /** Ticks left, for one against the clock. */ inTicks?: number };
 }
 
 /**

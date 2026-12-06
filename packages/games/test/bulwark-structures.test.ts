@@ -7,6 +7,9 @@ import {
   BULWARK_CLASSIC_TOWERS,
   BULWARK_CREEPS,
   BULWARK_ELITE_FROM,
+  BULWARK_METEOR_FALL,
+  BULWARK_POWER,
+  BULWARK_RANKS,
   BULWARK_HEX,
   BULWARK_PRESETS,
   BULWARK_ROAD_KINDS,
@@ -228,6 +231,122 @@ describe("Tower of Ryan: Wild's elites", () => {
     c.hold = 1e9;
     run(s, 400, () => c.hp < 1e6);
     expect(c.shield).toBe(0);
+  });
+});
+
+const power = (p: "meteor" | "freeze", cell = 0): BulwarkInput => ({ ...cmd("power", ...at(cell)), power: p });
+
+describe("Tower of Ryan: powers", () => {
+  it("a meteor lands where it was called, a moment later, on everything near, and then has to wait", () => {
+    const s = quiet(CLASSIC, 3);
+    s.wave = 5;
+    const p = s.paths[0]!;
+    const near = walker(s, "grunt", p[6]!, 1e6);
+    const far = walker(s, "grunt", p[14]!, 1e6);
+    for (const c of [near, far]) c.hold = 1e9;
+    const gold = s.bank;
+    bulwark.step(s, [power("meteor", p[6]!)]);
+    expect(s.bank).toBe(gold - BULWARK_POWER.meteor.cost(5));
+    expect(bulwark.view(s).things.some((t) => t.kind === "fx:meteor")).toBe(true);
+    run(s, BULWARK_METEOR_FALL - 2);
+    expect(near.hp).toBe(1e6);
+    run(s, 3);
+    expect(near.hp).toBeLessThan(1e6);
+    expect(far.hp).toBe(1e6);
+    expect(bulwark.view(s).build!.powers!.find((x) => x.key === "meteor")!.wait[0]).toBeGreaterThan(0);
+    bulwark.step(s, [power("meteor", p[6]!)]);
+    expect(nope(s)).toMatch(/Meteor in \d+s/);
+  });
+
+  it("a blizzard slows everything on the field, bosses less", () => {
+    const s = quiet(SIEGE, 3);
+    const p = s.paths[0]!;
+    const g = walker(s, "grunt", p[3]!);
+    const b = walker(s, "boss", p[9]!);
+    bulwark.step(s, [power("freeze")]);
+    expect(g.slow).toBeGreaterThan(200);
+    expect(g.slowTo).toBe(3);
+    expect(b.slowTo).toBe(6);
+  });
+
+  it("is not in the Original, and asks which power when none is said", () => {
+    const s = quiet(CLASSIC);
+    bulwark.step(s, [cmd("power")]);
+    expect(nope(s)).toBe("Which power?");
+    const o = bulwark.newGame(bulwark.normalize(preset("original")), 1, 1);
+    expect(bulwark.view(o).build?.powers).toBeUndefined();
+  });
+});
+
+describe("Tower of Ryan: Wild's stripes, wild bosses and contracts", () => {
+  it("towers earn stripes for what they bring down, and hit harder for them", () => {
+    const s = quiet(WILD, 9);
+    const p = s.paths[0]!;
+    const spot = beside(s, p[7]!);
+    bulwark.step(s, [cmd("build", ...at(spot), "dart")]);
+    const tower = built(s, spot)!;
+    let promoted = 0;
+    for (let i = 0; i < BULWARK_RANKS[0]! && built(s, spot); i++) {
+      const c = walker(s, "grunt", p[7]!, 1);
+      c.hold = 1e9;
+      run(s, 120, () => ((promoted += s.events.filter((e) => e.kind === "promoted").length), !s.creeps.includes(c)));
+    }
+    expect(tower.kills).toBe(BULWARK_RANKS[0]);
+    expect(promoted).toBe(1);
+    expect(bulwark.view(s).build!.built.find((b) => b.id === tower.id)!.rank).toBe(1);
+    // Classic keeps no count.
+    const c = quiet(CLASSIC, 9);
+    const spot2 = beside(c, c.paths[0]![7]!);
+    bulwark.step(c, [cmd("build", ...at(spot2), "dart")]);
+    const w = walker(c, "grunt", c.paths[0]![7]!, 1);
+    w.hold = 1e9;
+    run(c, 120, () => !c.creeps.includes(w));
+    expect(built(c, spot2)!.kills).toBeUndefined();
+  });
+
+  it("a boss at half strength goes wild and calls runners, once", () => {
+    const s = quiet(WILD, 10);
+    const b = walker(s, "boss", s.paths[0]![6]!, 1000);
+    b.hold = 1e9;
+    b.hp = 600;
+    bulwark.step(s, [power("meteor", s.paths[0]![6]!)]);
+    run(s, BULWARK_METEOR_FALL + 2);
+    expect(b.enraged).toBe(true);
+    expect(b.pace).toBe(150);
+    expect(s.queue.filter((q) => q.kind === "runner").length).toBe(5);
+  });
+
+  it("a contract pays if the wave holds to it, and breaks when it can't", () => {
+    const s = quiet(WILD, 11);
+    s.wave = 4;
+    s.contract = { kind: "frugal", reward: 70, broken: false, until: s.tick + 1e6 };
+    const gold = s.bank;
+    s.creeps = [];
+    s.queue = [];
+    s.next!.at = s.tick + 1;
+    bulwark.step(s, []);
+    expect(s.bank - gold).toBeGreaterThanOrEqual(70);
+    s.contract = { kind: "frugal", reward: 70, broken: false, until: s.tick + 1e6 };
+    bulwark.step(s, [cmd("build", ...at(beside(s, s.paths[0]![5]!)), "dart")]);
+    expect(s.contract.broken).toBe(true);
+    expect(bulwark.view(s).build!.contract!.broken).toBe(true);
+    s.contract = { kind: "flawless", reward: 70, broken: false, until: s.tick + 1e6 };
+    const runner = walker(s, "runner", s.exit, 5);
+    void runner;
+    run(s, 200, () => s.contract!.broken);
+    expect(s.contract.broken).toBe(true);
+  });
+
+  it("splitlings don't inherit their splitter's gift", () => {
+    const s = quiet(WILD, 12);
+    const c = walker(s, "splitter", s.paths[0]![5]!, 1);
+    c.elite = "shielded";
+    c.shield = 0;
+    c.hp = 0;
+    bulwark.step(s, []);
+    const kids = s.creeps.filter((x) => x.kind === "splitling");
+    expect(kids.length).toBe(2);
+    expect(kids.every((k) => !k.elite && !k.shield)).toBe(true);
   });
 });
 

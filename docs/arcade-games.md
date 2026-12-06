@@ -154,6 +154,14 @@ A Siege game's `closed` is empty: any hex may be tried, and the game says why no
 - **A beacon** makes every tower on the six hexes round it do more damage (`extra`: 20%, 32%, 48%; the best beacon counts).
 - **Bait** now works in Siege as in Wild.
 
+**Powers (0.1.52, every mode but the Original).** `cmd: "power"` with `power` `meteor` (on the hex at `col`, `row`) or `freeze` (the whole field), each for gold (`BULWARK_POWER[p].cost(wave)`) and then not again for a while (35 and 50 seconds, per seat). A meteor lands `BULWARK_METEOR_FALL` ticks later (a `meteor` event when called, an `fx:meteor` thing over where it will land with the ticks left in `level`, `meteor-hit` when it lands), hitting everything within a hex for about what a creep of the wave can take, and half that two hexes out, flyers too, through armour. A blizzard (`blizzard`) slows everything to 30% for four seconds, bosses to 60%. `build.powers` lists both, with each seat's `wait`.
+
+**Stripes, wild bosses and contracts (Wild, 0.1.52).**
+
+- A tower that brings things down earns stripes at 10, 30 and 80 kills (`BULWARK_RANKS`), each 12% more damage (`rank` on the thing and in `built`, with `kills`; a `promoted` event).
+- A boss brought to half goes wild once: half again as fast, and five runners come in behind it (`enraged`).
+- From wave 3, one wave in two (never a boss's) comes with a contract (`build.contract`, `contract`, `contract-broken`, `contract-paid`): let nothing through, build and upgrade nothing, or clear the wave within 45 seconds (`inTicks`). Held, it pays `30 + 10 × wave` gold to everyone, and five times that in points.
+
 **Elites (Wild, 0.1.52).** From wave 8 (`BULWARK_ELITE_FROM`), one creep in 25, and one more in 100 each wave up to one in three, is an elite (`elite`, `mark: "elite"`, its name in `label`), worth twice the gold: shielded (shrugs off its first four hits; `level` is how many are left, an `unshield` event when it's gone), armoured (five more armour, 30% more in it), swift (40% faster) or regenerating (a fiftieth back every second, 30% more in it). Not bosses, mums, splitlings or the nemesis.
 
 **Ascension** (`ascension`, 0 to 10, any mode but the Original): levels of handicap, each on top of those below (`BULWARK_ASCENSION`). Reaching wave 30 sets `cleared` and says so (`cleared`, with the level in `amount`); the screen keeps the highest cleared.
