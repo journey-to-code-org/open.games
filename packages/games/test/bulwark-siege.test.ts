@@ -1,5 +1,5 @@
-// Tower of Ryan's Siege mode on hexes, and what Classic keeps: the waves lay road only where it is
-// shorter, smashers hurt and knock down towers and go through one only when that is quicker, a
+// Tower of Ryan's Siege mode on hexes, and what Classic keeps: road-layers plan by A* and lay road only
+// where that comes cheaper, smashers hurt and knock down towers and go through one only when that is quicker, a
 // tower never closes any way in's road to the gate, nobody is ever stuck or walks where it can't,
 // and the tower limits. Plus: the same commands play the same game, tick for tick.
 import { readFileSync } from "node:fs";
@@ -12,7 +12,9 @@ import {
   BULWARK_CREEPS,
   BULWARK_HEX,
   BULWARK_PRESETS,
+  BULWARK_ROAD_DREAD,
   BULWARK_ROAD_REACH,
+  BULWARK_ROAD_SHARE,
   BULWARK_ROAD_TICKS,
   bulwark,
   hexAt,
@@ -147,46 +149,92 @@ describe("Tower of Ryan: the same commands, the same game", () => {
 });
 
 describe("Tower of Ryan: Siege on hexes", () => {
-  it("lays road when a shorter way exists, and walks it", () => {
-    const s = quiet(2);
-    let grunt: ReturnType<typeof walker> | null = null;
-    let from = -1;
-    for (const here of s.road.filter((c) => c !== s.exit)) {
-      const g = walker(s, "grunt", here);
-      bulwark.step(s, []);
-      if (g.plan?.length) {
-        grunt = g;
-        from = here;
-        break;
+  it("plans the cheapest way by A*, lays road only where that beats the road, and walks it", () => {
+    let found: { s: BulwarkState; from: number; plan: number[] } | null = null;
+    for (let seed = 1; seed <= 12 && !found; seed++) {
+      const s = quiet(seed);
+      for (const here of s.road.filter((c) => c !== s.exit)) {
+        const g = walker(s, "grunt", here);
+        bulwark.step(s, []);
+        if (g.plan?.some((p) => !isRoad(s, p))) {
+          found = { s, from: here, plan: [...g.plan] };
+          break;
+        }
+        s.creeps = [];
+        s.events = [];
       }
-      s.creeps = [];
-      s.events = [];
     }
-    expect(grunt).not.toBeNull();
-    const plan = [...grunt!.plan!];
-    expect(plan.length).toBeGreaterThan(0);
-    expect(plan.length).toBeLessThanOrEqual(BULWARK_ROAD_REACH);
-    for (const p of plan) expect(isRoad(s, p)).toBe(false);
-    const before = toGate(s).get(from)!;
+    expect(found).not.toBeNull();
+    const { s, from, plan } = found!;
+    const bare = plan.filter((p) => !isRoad(s, p));
+    expect(bare.length).toBeLessThanOrEqual(BULWARK_ROAD_REACH);
+    // The whole way to the gate, one hex after another.
+    expect(plan.at(-1)).toBe(s.exit);
+    [from, ...plan].slice(1).forEach((p, i) => expect(hexDistance([from, ...plan][i]!, p)).toBe(1));
+    // With no towers about, the price is time (laying counted at the wave's share): less than the road as it is.
+    const walk = Math.ceil(HEX_W / BULWARK_CREEPS.grunt.speed);
+    expect(plan.length * walk + bare.length * Math.ceil(BULWARK_ROAD_TICKS / BULWARK_ROAD_SHARE)).toBeLessThan(toGate(s).get(from)! * walk);
     const walked = new Set<number>();
     const tick = () => {
       bulwark.step(s, []);
       if (s.creeps[0]) walked.add(hexUnder(s.creeps[0]));
     };
-    for (let t = 0; t < BULWARK_ROAD_TICKS - 5; t++) tick();
-    expect(s.laid).toEqual([]);
-    const ways = s.ways;
-    for (let t = 0; t < plan.length * (BULWARK_ROAD_TICKS + 60) + 40 && s.laid.length < plan.length; t++) tick();
-    expect(s.laid).toEqual(plan);
-    expect(s.ways).toBeGreaterThan(ways);
-    // Strictly shorter from where it stood, new road and old, than the way it had.
-    expect(toGate(s).get(from)!).toBeLessThan(before);
-    expect(bulwark.view(s).build!.laid).toEqual(plan);
-    for (let t = 0; t < 400 && s.creeps.length; t++) tick();
+    for (let t = 0; t < plan.length * (BULWARK_ROAD_TICKS + 60) + 400 && s.creeps.length; t++) tick();
+    expect(s.laid).toEqual(bare);
+    expect(bulwark.view(s).build!.laid).toEqual(bare);
     expect(plan.every((p) => walked.has(p))).toBe(true);
   });
 
-  it("lays no road when there is no shorter way, nor any kind that doesn't lay road, nor in Classic", () => {
+  it("goes round where the towers reach when that is worth it, never paying more than the way they cover", () => {
+    // Its price for a way: the time, and the hurt in reach of towers at BULWARK_ROAD_DREAD ticks a point.
+    const dangerOf = (s: BulwarkState) => {
+      const d = new Map<number, number>();
+      for (const t of s.towers) {
+        const lv = ([{ range: 2, dmg: 9, cool: 18 }, { range: 3, dmg: 17, cool: 16 }, { range: 3, dmg: 32, cool: 13 }] as const)[t.level - 1]!;
+        for (const c of ALL) if (hexDistance(t.row * COLS + t.col, c) <= lv.range) d.set(c, (d.get(c) ?? 0) + Math.round((lv.dmg * 256) / lv.cool));
+      }
+      return d;
+    };
+    const walk = Math.ceil(HEX_W / BULWARK_CREEPS.grunt.speed);
+    const price = (s: BulwarkState, d: Map<number, number>, from: number, way: number[], laid: Set<number>) => {
+      let sum = 0;
+      let at = from;
+      for (const p of way) {
+        const spend = (cell: number, ticks: number) => ticks + Math.floor((ticks * (d.get(cell) ?? 0) * BULWARK_ROAD_DREAD) / 256);
+        if (laid.has(p)) sum += Math.ceil(BULWARK_ROAD_TICKS / BULWARK_ROAD_SHARE) + spend(at, BULWARK_ROAD_TICKS) - BULWARK_ROAD_TICKS;
+        sum += spend(p, walk);
+        at = p;
+      }
+      return sum;
+    };
+    let dodged = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      const s = quiet(seed);
+      // Darts beside the first road, half way down.
+      const p = s.paths[0]!;
+      for (const r of p.slice(Math.floor(p.length / 3), Math.floor(p.length / 3) + 5))
+        for (const g of hexNeighbours(r)) if (ground(s, g) && s.towers.length < 4) bulwark.step(s, [cmd("build", ...at(g), "dart")]);
+      const d = dangerOf(s);
+      const g = walker(s, "grunt", p[2]!);
+      bulwark.step(s, []);
+      expect(g.plan).toBeDefined();
+      const way = g.plan!;
+      const laid = new Set(way.filter((c) => !isRoad(s, c)));
+      // The shortest way along the road: downhill on hexes to the gate.
+      const dist = toGate(s);
+      const shortest: number[] = [];
+      for (let atCell = p[2]!; atCell !== s.exit; ) {
+        atCell = hexNeighbours(atCell).find((n) => dist.get(n) === dist.get(atCell)! - 1)!;
+        shortest.push(atCell);
+      }
+      expect(price(s, d, p[2]!, way, laid)).toBeLessThanOrEqual(price(s, d, p[2]!, shortest, new Set()));
+      const hurt = (w: number[]) => w.reduce((sum, c) => sum + (d.get(c) ?? 0), 0);
+      if (hurt(way) < hurt(shortest)) dodged++;
+    }
+    expect(dodged).toBeGreaterThan(0);
+  });
+
+  it("lays no road when there is no cheaper way, nor any kind that doesn't lay road, nor in Classic", () => {
     const s = quiet(2);
     // Beside the gate nothing can be shorter.
     walker(s, "grunt", hexNeighbours(s.exit).find((c) => s.road.includes(c))!);

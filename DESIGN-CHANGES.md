@@ -3,6 +3,37 @@
 The calls made where a request left room, and why, newest first. The screens and sounds are in
 open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
+## Road-layers that plan by A* (0.1.50, branch `feat/bulwark-astar`)
+
+Asked for: the road-laying enemies weren't bright, and should find the best way by A*.
+
+- **What they did before.** A grunt (the only kind that lays road) looked out up to four hexes from where it stood, by plain breadth-first search, for bare ground that joined the road again by fewer hexes. It counted hexes, not time, so a road that took far longer to lay than to walk round still won. It took no notice of towers, so it would dig straight through a kill zone.
+- **Now: A\* over time and danger.** A road-layer plans its whole way to the gate by A\*, over (hex, hexes of new road laid so far, at most `BULWARK_ROAD_REACH`). Every step is priced in ticks:
+  - walking into a road hex costs the walk;
+  - laying a bare hex costs `BULWARK_ROAD_TICKS` standing on the hex before it, then the walk onto it;
+  - time spent where towers reach costs the hurt they would do in it, at `BULWARK_ROAD_DREAD` (20) ticks a point. A tower's hurt is its damage over its reload, at its level.
+
+  The guess of what is left (hexes to the gate × the walk) never comes to more than the real price, so the way found is the cheapest one. Ties go to the first found, so it is deterministic.
+- **It digs only when that comes cheaper** than the cheapest way along the road as it is, priced the same way. Otherwise it still goes by A\*, along the road, round towers where that is worth it.
+- **Call: laying counted at a quarter** (`BULWARK_ROAD_SHARE` = 4). Priced at its full 240 ticks (as long as walking about six hexes), no grunt on an empty field ever found a shortcut worth digging on twelve seeds. A road is laid for the whole wave behind, so its time is shared. The hurt the layer takes standing there counts in full, because that part is its own.
+- **Call: it follows its plan all the way to the gate**, not just to the last hex it lays. Stopping there and falling back on the shortest-by-hexes map sent some grunts back a hex, because the two disagreed. It plans again at a hex's middle whenever the ground has changed (a tower built, sold or knocked down, road laid), but never part way through laying a hex.
+- **Call: never back the way it came.** A plan may not start with the hex the walker just left. Unchecked, A\* sent a grunt walking back up the field to dig near a way in. That was cheapest by the numbers, but it looked absurd, and it broke the rule that no walker goes back and forth over unchanged ground.
+- **Roadworks:**
+  - Still one crew at a time across the field; a crew is a road-layer with ground left to lay. Its ground is kept from the others' plans.
+  - `build.works`, the `roadworks` event and the computer player's dart on the roadworks all use the first hex of the plan still to be laid, which may now be a few hexes ahead of the layer.
+- **What it changes.** Over 20 Siege games played by the computer player:
+  - roadworks started: 458 before, 181 now;
+  - hexes laid: 45 before, 55 now;
+  - waves held: 12–22 before, 12–23 now.
+
+  Far fewer works are now started and abandoned under a dart. Planning costs about 15 µs a tick.
+- **Replays.** Siege games recorded on 0.1.49 play differently on 0.1.50, so the Siege replay fixture was recorded again. Classic and Original are untouched: both their recordings replay unchanged. A Siege score saved on 0.1.49 no longer verifies on this code, as with every change to Siege's rules.
+- **Tests:**
+  - the planner finds a way to the gate one hex at a time;
+  - it digs only where that is quicker at the shared price, then lays exactly the ground it planned and walks every hex of the plan;
+  - with darts beside the road, the way it picks never costs more than the shortest road, and on some seeds it takes less fire;
+  - the existing rule holds that a walker never goes back and forth over unchanged ground.
+
 ## Hexes, more ways in, and roads that branch (0.1.49, branch `feat/bulwark-hex`)
 
 ### The Original mode
