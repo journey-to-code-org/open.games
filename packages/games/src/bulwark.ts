@@ -22,6 +22,21 @@ import type { PlayStyle } from "@journey-to-code/rules";
 import { heading8, points, type ArcadeBuild, type ArcadeEvent, type ArcadeGame, type ArcadeSummary, type ArcadeThing, type ArcadeView } from "./arcade.js";
 import { nextRandom, who, type BaseRules } from "./table.js";
 import { originalBulwark, type OriginalBulwarkState } from "./bulwark-original.js";
+import {
+  BOT_MUTATOR_TASTE,
+  BULWARK_ASCENSION,
+  BULWARK_ASCENSION_CLEAR,
+  BULWARK_MUTATOR,
+  BULWARK_MUTATORS,
+  BULWARK_WEATHER,
+  BULWARK_WEATHERS,
+  NEMESIS_NAMES,
+  RYAN_GRUMBLES,
+  bulwarkDailySeed,
+  isBulwarkDay,
+  type BulwarkMutator,
+  type BulwarkWeather,
+} from "./bulwark-wild.js";
 
 export const BULWARK_FIELD = { width: 6000, height: 8000 };
 /**
@@ -49,12 +64,26 @@ const TONES = ["blue", "red", "green", "gold"];
 /**
  * How the game is played. Classic: the roads are the roads, towers stand beside them, and nothing
  * touches a tower. Siege: towers may stand on the road too, and the waves fight back: some smash
- * towers, some lay new road (see "Siege" below). Original: the game as it was first made, before
- * Siege and hexes, on a grid of squares with one road, played by that version's own code
+ * towers, some lay new road (see "Siege" below). Wild: Siege and then some: more kinds of creep,
+ * bait and walls, Ryan himself, towers that work together, weather, mutators drafted after every
+ * boss, and a nemesis (see "Wild" below). Original: the game as it was first made, before Siege and
+ * hexes, on a grid of squares with one road, played by that version's own code
  * (`bulwark-original.ts`), exactly as it played then.
  */
-export type BulwarkMode = "classic" | "siege" | "original";
-export const BULWARK_MODES: BulwarkMode[] = ["classic", "siege", "original"];
+export type BulwarkMode = "classic" | "siege" | "wild" | "original";
+export const BULWARK_MODES: BulwarkMode[] = ["classic", "siege", "wild", "original"];
+/**
+ * How more than one play together (one seat plays as "together" whatever this says).
+ *   together: one bank, one set of lives, one gate, as ever.
+ *   lanes: shared roads. Each seat looks after one way in, and builds only on its side of the top
+ *     half; the bottom half, where the roads join, is everyone's. One bank, one set of lives.
+ *   rivals: every seat has its own gold and its own lives, and its own copy of every wave coming in
+ *     at its own way in. Gold buys raids on the others. The last with lives left wins.
+ *   traitor: together, but one seat (three or more playing) is secretly on the waves' side: its
+ *     towers miss half their shots, and it can spend the shared gold sending creeps.
+ */
+export type BulwarkCrew = "together" | "lanes" | "rivals" | "traitor";
+export const BULWARK_CREWS: BulwarkCrew[] = ["together", "lanes", "rivals", "traitor"];
 
 export interface BulwarkRules extends BaseRules {
   /** How many may get through. */
@@ -65,18 +94,31 @@ export interface BulwarkRules extends BaseRules {
   toughness: number;
   /** Gold in the bank earns 4% at the start of each wave (150 at most). */
   interest: boolean;
-  /** Classic, or Siege. Rules saved before there were modes are Classic. */
+  /** Classic, Siege, Wild or Original. Rules saved before there were modes are Classic. */
   mode: BulwarkMode;
+  /** Ascension: 0 to 10 levels of handicap (BULWARK_ASCENSION). Not in the Original. */
+  ascension: number;
+  /** How more than one play together. Not in the Original. */
+  crew: BulwarkCrew;
+  /** The daily run: the day ("2026-12-06") whose field and waves everybody gets, whatever the seed. */
+  day?: string;
 }
 
+const plain = { ascension: 0, crew: "together" } as const;
 export const BULWARK_PRESETS: BulwarkRules[] = [
-  { id: "standard", name: "Standard", lives: 20, gold: 220, toughness: 100, interest: true, mode: "classic" },
-  { id: "gentle", name: "Gentle", lives: 30, gold: 300, toughness: 80, interest: true, mode: "classic" },
-  { id: "grim", name: "Grim", lives: 10, gold: 200, toughness: 125, interest: true, mode: "classic" },
-  { id: "lastgate", name: "Last gate", lives: 1, gold: 260, toughness: 100, interest: false, mode: "classic" },
-  { id: "siege", name: "Siege", lives: 20, gold: 300, toughness: 100, interest: true, mode: "siege" },
-  { id: "original", name: "Original", lives: 20, gold: 220, toughness: 100, interest: true, mode: "original" },
+  { id: "standard", name: "Standard", lives: 20, gold: 220, toughness: 100, interest: true, mode: "classic", ...plain },
+  { id: "gentle", name: "Gentle", lives: 30, gold: 300, toughness: 80, interest: true, mode: "classic", ...plain },
+  { id: "grim", name: "Grim", lives: 10, gold: 200, toughness: 125, interest: true, mode: "classic", ...plain },
+  { id: "lastgate", name: "Last gate", lives: 1, gold: 260, toughness: 100, interest: false, mode: "classic", ...plain },
+  { id: "siege", name: "Siege", lives: 20, gold: 300, toughness: 100, interest: true, mode: "siege", ...plain },
+  { id: "original", name: "Original", lives: 20, gold: 220, toughness: 100, interest: true, mode: "original", ...plain },
+  { id: "wild", name: "Wild", lives: 20, gold: 300, toughness: 100, interest: true, mode: "wild", ...plain },
+  { id: "lanes", name: "Shared roads", lives: 20, gold: 300, toughness: 100, interest: true, mode: "wild", ascension: 0, crew: "lanes" },
+  { id: "rivals", name: "Rivals", lives: 15, gold: 260, toughness: 100, interest: true, mode: "wild", ascension: 0, crew: "rivals" },
+  { id: "traitor", name: "Traitor", lives: 20, gold: 300, toughness: 100, interest: true, mode: "wild", ascension: 0, crew: "traitor" },
 ];
+/** The daily run's rules for a day: Wild, as it comes, the same for everybody. */
+export const bulwarkDaily = (day: string): BulwarkRules => ({ id: "daily", name: `Daily ${day}`, lives: 20, gold: 300, toughness: 100, interest: true, mode: "wild", ascension: 0, crew: "together", day });
 
 // ---- How many towers ----------------------------------------------------------------------------
 //
@@ -84,25 +126,34 @@ export const BULWARK_PRESETS: BulwarkRules[] = [
 // that is not road. These are the numbers that do bound it (see DESIGN-CHANGES.md for old and new).
 
 /** Siege only: towers may stand on road hexes too, as long as every way in keeps a way to the gate. Classic keeps them off the road. */
-export const BULWARK_BUILD_ON_ROAD: Record<BulwarkMode, boolean> = { classic: false, siege: true, original: false };
+export const BULWARK_BUILD_ON_ROAD: Record<BulwarkMode, boolean> = { classic: false, siege: true, wild: true, original: false };
 /** The computer player stops putting up new towers and turns to upgrading once there are this many (was 26). */
 export const BULWARK_BOT_UPGRADE_AT = 36;
 /** The computer player builds no more than this many towers, whatever its gold (was 60). */
 export const BULWARK_BOT_MAX_TOWERS = 90;
 
-export type TowerKind = "dart" | "mortar" | "frost" | "tesla" | "sniper";
+export type TowerKind = "dart" | "mortar" | "frost" | "tesla" | "sniper" | "bait" | "wall";
+/** What there is to build in Classic and Siege. */
 export const BULWARK_TOWERS: TowerKind[] = ["dart", "mortar", "frost", "tesla", "sniper"];
+/** What there is to build in Wild: the same, and bait and walls. */
+export const BULWARK_WILD_TOWERS: TowerKind[] = [...BULWARK_TOWERS, "bait", "wall"];
+const TOWER_KINDS: TowerKind[] = BULWARK_WILD_TOWERS;
 
 /** What a seat asks for. It is carried out on the tick its `n` is first seen, and not again. */
 export interface BulwarkInput {
   /** A number that is different for every command a seat gives: one more each time will do. */
   n: number;
-  cmd: "none" | "build" | "upgrade" | "sell" | "send";
+  /**
+   * build, upgrade, sell (the hex at col, row); send (the next wave, early). Wild: hero (Ryan walks
+   * to col, row; "build" with kind "ryan" is the same), pick (mutator number col, 0 to 2). Rivals
+   * and the traitor: raid (send creeps at seat col; the traitor's go at the gate).
+   */
+  cmd: "none" | "build" | "upgrade" | "sell" | "send" | "hero" | "pick" | "raid";
   /** The cell: for building, where; for upgrading and selling, whose. */
   col: number;
   row: number;
-  /** For building: what. */
-  kind: TowerKind;
+  /** For building: what ("ryan": not a tower, but where Ryan goes). */
+  kind: TowerKind | "ryan";
 }
 
 interface Level {
@@ -168,9 +219,29 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
       { cost: 290, range: 7, dmg: 360, cool: 96, extra: 0, hp: 400 },
     ],
   },
+  bait: {
+    label: "Bait",
+    hint: "Does nothing but look tasty. Smashers in reach go for it, and gremlins think it's the richest thing on the field. Wild only.",
+    tone: "pink",
+    levels: [
+      { cost: 35, range: 0, dmg: 0, cool: 60, extra: 3, hp: 500 },
+      { cost: 40, range: 0, dmg: 0, cool: 60, extra: 4, hp: 800 },
+      { cost: 70, range: 0, dmg: 0, cool: 60, extra: 5, hp: 1200 },
+    ],
+  },
+  wall: {
+    label: "Wall",
+    hint: "Cheap, does nothing, blocks a hex. Wall them into a maze (you can't close a way in). Wild only.",
+    tone: "grey",
+    levels: [
+      { cost: 15, range: 0, dmg: 0, cool: 60, extra: 0, hp: 300 },
+      { cost: 25, range: 0, dmg: 0, cool: 60, extra: 0, hp: 600 },
+      { cost: 45, range: 0, dmg: 0, cool: 60, extra: 0, hp: 1000 },
+    ],
+  },
 };
 
-export type CreepKind = "grunt" | "runner" | "swarm" | "brute" | "flyer" | "boss";
+export type CreepKind = "grunt" | "runner" | "swarm" | "brute" | "flyer" | "boss" | "saboteur" | "healer" | "bridger" | "gremlin" | "splitter" | "splitling" | "mum";
 export interface CreepData {
   hp: number;
   speed: number;
@@ -189,6 +260,8 @@ export interface CreepData {
   smash: number;
   /** Siege only. It lays new road where that makes its way down shorter. */
   roadworks: boolean;
+  /** Only in Wild. */
+  wild?: boolean;
 }
 const CREEPS: Record<CreepKind, CreepData> = {
   grunt: { hp: 60, speed: 14, bounty: 6, armour: 0, r: 150, lives: 1, tone: "red", from: 1, plural: "grunts", smash: 0, roadworks: true },
@@ -197,6 +270,16 @@ const CREEPS: Record<CreepKind, CreepData> = {
   brute: { hp: 340, speed: 9, bounty: 22, armour: 4, r: 210, lives: 2, tone: "grey", from: 5, plural: "brutes", smash: 12, roadworks: false },
   flyer: { hp: 70, speed: 18, bounty: 10, armour: 0, r: 140, lives: 1, tone: "blue", from: 7, plural: "flyers", smash: 0, roadworks: false },
   boss: { hp: 3200, speed: 7, bounty: 220, armour: 5, r: 320, lives: 10, tone: "crimson", from: 10, plural: "bosses", smash: 60, roadworks: false },
+  // Wild's. A saboteur tunnels under where towers reach; a healer patches up what is near it; a
+  // bridger lays short planks of road, fast; a gremlin goes for the richest tower and steals gold;
+  // a splitter bursts into two splitlings. Mum comes only with her own weather.
+  saboteur: { hp: 50, speed: 15, bounty: 9, armour: 0, r: 140, lives: 1, tone: "brown", from: 6, plural: "saboteurs", smash: 0, roadworks: false, wild: true },
+  healer: { hp: 70, speed: 12, bounty: 12, armour: 0, r: 150, lives: 1, tone: "lime", from: 8, plural: "healers", smash: 0, roadworks: false, wild: true },
+  bridger: { hp: 80, speed: 13, bounty: 10, armour: 1, r: 160, lives: 1, tone: "amber", from: 9, plural: "bridgers", smash: 0, roadworks: true, wild: true },
+  gremlin: { hp: 45, speed: 20, bounty: 8, armour: 0, r: 110, lives: 1, tone: "olive", from: 5, plural: "gremlins", smash: 0, roadworks: false, wild: true },
+  splitter: { hp: 110, speed: 12, bounty: 8, armour: 0, r: 180, lives: 1, tone: "violet", from: 4, plural: "splitters", smash: 0, roadworks: false, wild: true },
+  splitling: { hp: 40, speed: 22, bounty: 2, armour: 0, r: 100, lives: 1, tone: "violet", from: 999, plural: "splitlings", smash: 0, roadworks: false, wild: true },
+  mum: { hp: 900, speed: 5, bounty: 30, armour: 2, r: 220, lives: 0, tone: "pink", from: 999, plural: "mums", smash: 0, roadworks: false, wild: true },
 };
 /** Every kind that comes down the field and what it does, for tuning and for tests. Read only. */
 export const BULWARK_CREEPS: Readonly<Record<CreepKind, Readonly<CreepData>>> = CREEPS;
@@ -266,10 +349,27 @@ interface Creep {
   plan?: number[];
   work?: number;
   planned?: number;
+  /** Wild. A saboteur: hexes it has still to go underground (out of reach of everything), and hexes before it can dig again. */
+  under?: number;
+  dig?: number;
+  /** Wild. A gremlin: the gold it carries, and how many times it has stolen (99: done, running for the gate). */
+  pouch?: number;
+  stolen?: number;
+  /** Wild. The nemesis: its name, and how many times it has got through. */
+  name?: string;
+  rank?: number;
+  /** Rivals: the seat whose lives it costs. */
+  owner?: number;
+  /** Its speed, as a percentage of its kind's (weather, mutators, ascension). */
+  pace?: number;
 }
 interface Spawn {
   at: number;
   kind: CreepKind;
+  /** Rivals: whose it is. */
+  owner?: number;
+  /** Wild: the nemesis, come back. */
+  nemesis?: boolean;
 }
 
 export interface BulwarkState {
@@ -295,7 +395,7 @@ export interface BulwarkState {
   /** What is still to come on of the wave that is on. */
   queue: Spawn[];
   /** The wave after: what is in it, and the tick it starts by itself. Null while one is coming on. */
-  next: { wave: number; at: number; spawns: Spawn[] } | null;
+  next: { wave: number; at: number; spawns: Spawn[]; weather?: BulwarkWeather | null } | null;
   bank: number;
   lives: number;
   towers: Tower[];
@@ -309,12 +409,31 @@ export interface BulwarkState {
   kills: number;
   banner: { text: string; until: number } | null;
   events: ArcadeEvent[];
+  // ---- Wild, ascension and crews: empty, null or -1 where they don't come in. ----
+  /** Wild: the mutators drafted so far, and the three on offer now (null when none are). */
+  mutators: BulwarkMutator[];
+  offer: BulwarkMutator[] | null;
+  /** Wild: the weather of the wave that is on. */
+  weather: BulwarkWeather | null;
+  /** Wild: the creep that got through, to come back next wave. */
+  nemesis: { kind: CreepKind; name: string; rank: number } | null;
+  /** Wild: Ryan. Where he is, where he is going (field units), his reload, who sent him last, and when he next grumbles. */
+  hero: { x: number; y: number; tx: number; ty: number; cool: number; seat: number; grumble: number } | null;
+  /** Rivals: each seat's gold and lives (the shared `bank` and `lives` are not used). */
+  banks: number[];
+  livesBy: number[];
+  /** Shared roads: which way in (an index into `entries`) each hex's building belongs to, -1 for everyone's. */
+  zones: number[];
+  /** The traitor's seat, or -1. */
+  traitor: number;
+  /** The highest wave that cleared this game's level of ascension, once reached. */
+  cleared: boolean;
 }
 
 const IDLE: BulwarkInput = { n: 0, cmd: "none", col: 0, row: 0, kind: "dart" };
 const clamp = (n: number, low: number, high: number) => (n < low ? low : n > high ? high : n);
 const whole = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? Math.trunc(n) + 0 : 0);
-const CMDS = ["none", "build", "upgrade", "sell", "send"];
+const CMDS = ["none", "build", "upgrade", "sell", "send", "hero", "pick", "raid"];
 
 function safeInput(given: unknown): BulwarkInput {
   if (!given || typeof given !== "object") return IDLE;
@@ -325,7 +444,7 @@ function safeInput(given: unknown): BulwarkInput {
     cmd,
     col: clamp(whole(g.col), 0, COLS - 1),
     row: clamp(whole(g.row), 0, ROWS - 1),
-    kind: BULWARK_TOWERS.includes(g.kind as TowerKind) ? (g.kind as TowerKind) : "dart",
+    kind: g.kind === "ryan" ? "ryan" : TOWER_KINDS.includes(g.kind as TowerKind) ? (g.kind as TowerKind) : "dart",
   };
 }
 
@@ -335,6 +454,70 @@ function say(s: BulwarkState, kind: string, x: number, y: number, more: Partial<
 const centre = (col: number, row: number): [number, number] => [LEFT + HEX_W * col + (row & 1 ? HEX_W / 2 : 0), TOP + ROW_STEP * row];
 const towerAt = (s: BulwarkState, col: number, row: number) => s.towers.find((t) => t.col === col && t.row === row);
 const levelOf = (t: Tower) => TOWERS[t.kind].levels[t.level - 1]!;
+
+// ---- Modes, crews and what changes the numbers ----------------------------------------------------
+
+const wild = (s: BulwarkState) => s.rules.mode === "wild";
+/** More than one seat, each with its own gold and lives. */
+const rivals = (s: BulwarkState) => s.rules.crew === "rivals" && s.seats > 1;
+/** More than one seat, each looking after a way in. */
+const lanes = (s: BulwarkState) => s.rules.crew === "lanes" && s.seats > 1;
+const has = (s: BulwarkState, m: BulwarkMutator) => s.mutators.includes(m);
+const asc = (s: BulwarkState) => s.rules.ascension ?? 0;
+/** The gold a seat has to spend: its own in Rivals, everyone's otherwise. */
+const purse = (s: BulwarkState, seat: number) => (rivals(s) ? (s.banks[seat] ?? 0) : s.bank);
+/** Gold in (or out, when negative) for a seat. */
+function earn(s: BulwarkState, seat: number, amount: number) {
+  if (rivals(s)) s.banks[seat] = Math.max(0, (s.banks[seat] ?? 0) + amount);
+  else s.bank = Math.max(0, s.bank + amount);
+}
+/** What building a kind, or taking it to `level` (1 to 3), costs: mutators and ascension included. */
+function costOf(s: BulwarkState, kind: TowerKind, level: number): number {
+  let cost = TOWERS[kind].levels[level - 1]!.cost;
+  if (has(s, "longarms")) cost = Math.ceil((cost * 125) / 100);
+  if (has(s, "pincher")) cost = Math.ceil((cost * 80) / 100);
+  if (asc(s) >= 8) cost = Math.ceil((cost * 110) / 100);
+  return cost;
+}
+/** How much more (or less) towers can take, in percent: Glass cannons halves it, Thick walls doubles it. */
+const toughOf = (s: BulwarkState) => (has(s, "glass") ? 50 : 100) * (has(s, "thick") ? 2 : 1);
+/** What a tower can take at a level, as things stand. */
+const hpAt = (s: BulwarkState, kind: TowerKind, level: number) => Math.max(1, Math.round((TOWERS[kind].levels[level - 1]!.hp * toughOf(s)) / 100));
+/** A tower's numbers as they are now: its level's, with Wild's combos, mutators and fog. */
+function stat(s: BulwarkState, t: Tower, near?: Map<number, Tower>): Level {
+  const base = levelOf(t);
+  let { range, dmg, cool } = base;
+  const { extra, cost, hp } = base;
+  if (range > 0) {
+    if (wild(s)) {
+      const by = near ?? towersByCell(s);
+      const beside = around(t.row * COLS + t.col).flatMap((c) => (by.has(c) ? [by.get(c)!] : []));
+      if (t.kind === "mortar" && beside.some((o) => o.kind === "sniper")) range++;
+      if (t.kind === "dart" && beside.filter((o) => o.kind === "dart").length >= 2) cool = Math.ceil((cool * 3) / 4);
+    }
+    if (has(s, "longarms")) range++;
+    if (has(s, "overclock")) cool = Math.ceil(cool / 2);
+    if (has(s, "glass")) dmg = Math.ceil((dmg * 3) / 2);
+    if (s.weather === "fog") range = Math.max(1, range - 1);
+  }
+  return { range, dmg, cool, extra, cost, hp };
+}
+const towersByCell = (s: BulwarkState) => new Map(s.towers.map((t) => [t.row * COLS + t.col, t] as const));
+/** Wild: what a tower and its neighbours make together, for the screen: "Shatter", "Spotter", "Pack". */
+function comboOf(s: BulwarkState, t: Tower, by: Map<number, Tower>): string | undefined {
+  if (!wild(s)) return undefined;
+  const beside = around(t.row * COLS + t.col).flatMap((c) => (by.has(c) ? [by.get(c)!] : []));
+  if (t.kind === "tesla" && beside.some((o) => o.kind === "frost")) return "Shatter";
+  if (t.kind === "frost" && beside.some((o) => o.kind === "tesla")) return "Shatter";
+  if (t.kind === "mortar" && beside.some((o) => o.kind === "sniper")) return "Spotter";
+  if (t.kind === "sniper" && beside.some((o) => o.kind === "mortar")) return "Spotter";
+  if (t.kind === "dart" && beside.filter((o) => o.kind === "dart").length >= 2) return "Pack";
+  return undefined;
+}
+/** Shared roads: the way in a seat looks after, as an index into `entries`. */
+const laneOf = (s: BulwarkState, seat: number) => seat % Math.max(1, s.entries.length);
+/** Whether a seat may build on a hex: anywhere, but in Shared roads only on its own side up top. */
+const mayBuild = (s: BulwarkState, seat: number, cell: number) => !lanes(s) || s.zones[cell]! < 0 || s.zones[cell] === laneOf(s, seat);
 
 // ---- The hexes -----------------------------------------------------------------------------------
 
@@ -610,13 +793,16 @@ function composeWave(s: BulwarkState, wave: number): Spawn[] {
   };
   if (wave % 10 === 0) {
     const end = row("grunt", 8 + Math.floor(wave / 2), 22, 0);
-    row("boss", wave / 10, 150, end + 40);
+    row("boss", wave / 10 + (asc(s) >= 7 ? 1 : 0), 150, end + 40);
     row("runner", 6 + Math.floor(wave / 3), 16, end + 120);
   } else {
-    const open = (Object.keys(CREEPS) as CreepKind[]).filter((k) => k !== "boss" && CREEPS[k].from <= wave);
+    const open = (Object.keys(CREEPS) as CreepKind[]).filter((k) => k !== "boss" && CREEPS[k].from <= wave && (!CREEPS[k].wild || wild(s)));
     const main = open[Math.floor(rand() * open.length)]!;
-    const size: Record<CreepKind, number> = { grunt: 8 + wave, runner: 7 + wave, swarm: 16 + wave * 2, brute: 2 + Math.floor(wave / 3), flyer: 5 + Math.floor(wave / 2), boss: 0 };
-    const gap: Record<CreepKind, number> = { grunt: 28, runner: 20, swarm: 9, brute: 70, flyer: 30, boss: 0 };
+    const size: Record<CreepKind, number> = {
+      grunt: 8 + wave, runner: 7 + wave, swarm: 16 + wave * 2, brute: 2 + Math.floor(wave / 3), flyer: 5 + Math.floor(wave / 2), boss: 0,
+      saboteur: 6 + Math.floor(wave / 2), healer: 2 + Math.floor(wave / 4), bridger: 3 + Math.floor(wave / 4), gremlin: 4 + Math.floor(wave / 3), splitter: 5 + Math.floor(wave / 2), splitling: 0, mum: 0,
+    };
+    const gap: Record<CreepKind, number> = { grunt: 28, runner: 20, swarm: 9, brute: 70, flyer: 30, boss: 0, saboteur: 40, healer: 80, bridger: 70, gremlin: 45, splitter: 40, splitling: 20, mum: 200 };
     let end = row(main, size[main], Math.max(6, gap[main] - Math.floor(wave / 4)), 0);
     if (wave >= 4) {
       const side = open[Math.floor(rand() * open.length)]!;
@@ -626,14 +812,34 @@ function composeWave(s: BulwarkState, wave: number): Spawn[] {
   return spawns.sort((a, b) => a.at - b.at);
 }
 
+/**
+ * Wild: the weather that comes with wave `wave` (none on a boss wave, or before the third), and what
+ * it does to the wave: Ryan's mum takes the wave over; a gold rush packs it twice as thick. The
+ * nemesis, if one got through, leads the wave.
+ */
+function wildWave(s: BulwarkState, wave: number, spawns: Spawn[]): { spawns: Spawn[]; weather: BulwarkWeather | null } {
+  const rand = nextRandom(s);
+  let weather: BulwarkWeather | null = null;
+  if (wave >= 3 && wave % 10 !== 0 && rand() < (asc(s) >= 5 ? 0.45 : 0.3)) weather = BULWARK_WEATHERS[Math.floor(rand() * BULWARK_WEATHERS.length)]!;
+  let out = spawns;
+  if (weather === "mum") out = Array.from({ length: 2 + Math.floor(wave / 6) }, (_, i) => ({ at: i * 200, kind: "mum" as CreepKind }));
+  else if (weather === "rush") out = spawns.map((sp) => ({ ...sp, at: Math.floor(sp.at / 2) }));
+  if (s.nemesis) out = [{ at: 0, kind: s.nemesis.kind, nemesis: true }, ...out.map((sp) => ({ ...sp, at: sp.at + 30 }))];
+  return { spawns: out, weather };
+}
+
 /** "12 grunts, 6 runners". */
-function preview(spawns: readonly Spawn[]): string {
+function preview(spawns: readonly Spawn[], s?: BulwarkState): string {
   const count = new Map<CreepKind, number>();
-  for (const sp of spawns) count.set(sp.kind, (count.get(sp.kind) ?? 0) + 1);
-  return [...count].map(([kind, n]) => (n === 1 ? `1 ${kind}` : `${n} ${CREEPS[kind].plural}`)).join(", ");
+  for (const sp of spawns) if (!sp.nemesis) count.set(sp.kind, (count.get(sp.kind) ?? 0) + 1);
+  const words = [...count].map(([kind, n]) => (n === 1 ? `1 ${kind}` : `${n} ${CREEPS[kind].plural}`));
+  if (s?.nemesis && spawns.some((sp) => sp.nemesis)) words.unshift(`${s.nemesis.name} is back`);
+  return words.join(", ");
 }
 
 const sendBonus = (s: BulwarkState) => (s.next ? Math.max(0, Math.floor(((s.next.at - s.tick) * (4 + s.next.wave)) / (RATE * 4))) : 0);
+/** Seats still in the game: in Rivals, those with lives left; otherwise everyone. */
+const playing = (s: BulwarkState) => Array.from({ length: s.seats }, (_, seat) => seat).filter((seat) => !rivals(s) || s.livesBy[seat]! > 0);
 
 function startWave(s: BulwarkState, early: boolean, seat = 0) {
   if (!s.next) return;
@@ -641,48 +847,145 @@ function startWave(s: BulwarkState, early: boolean, seat = 0) {
   if (early) {
     const bonus = sendBonus(s);
     if (bonus > 0) {
-      s.bank += bonus;
+      earn(s, seat, bonus);
       s.scores[seat] = s.scores[seat]! + bonus * 5;
       say(s, "send", ...mid, { seat, amount: bonus, text: `Sent early +${bonus}` });
     }
   }
   if (s.wave > 0) {
     // A wave seen off: pay for the bank, and points for everyone still watching the gate.
-    const pay = 20 + 5 * s.wave;
-    s.bank += pay;
+    const pay = has(s, "compound") ? 0 : 20 + 5 * s.wave;
+    for (const who of rivals(s) ? playing(s) : [0]) earn(s, who, pay);
     const share = s.wave * 50;
-    s.scores = s.scores.map((n) => n + share);
-    say(s, "pay", W / 2, H - 1000, { amount: pay, text: `Wave ${s.wave} held +${pay}` });
+    s.scores = s.scores.map((n, who) => (rivals(s) && s.livesBy[who]! <= 0 ? n : n + share));
+    if (pay > 0) say(s, "pay", W / 2, H - 1000, { amount: pay, text: `Wave ${s.wave} held +${pay}` });
+    // Wild: a boss wave held, and three mutators to choose between (one still on offer is taken as is).
+    if (wild(s) && s.wave % 10 === 0) {
+      if (s.offer) pickMutator(s, 0, -1);
+      const left = BULWARK_MUTATORS.filter((m) => !s.mutators.includes(m));
+      const rand = nextRandom(s);
+      const offer: BulwarkMutator[] = [];
+      while (offer.length < 3 && left.length) offer.push(left.splice(Math.floor(rand() * left.length), 1)[0]!);
+      if (offer.length) {
+        s.offer = offer;
+        say(s, "offer", ...mid, { text: "Pick a mutator" });
+      }
+    }
+    // Overclock's upkeep.
+    if (has(s, "overclock")) {
+      const by = new Map<number, number>();
+      for (const t of s.towers) by.set(rivals(s) ? t.seat : 0, (by.get(rivals(s) ? t.seat : 0) ?? 0) + 2);
+      for (const [who, owed] of by) earn(s, who, -owed);
+      if (by.size) say(s, "upkeep", W / 2, H - 850, { amount: [...by.values()].reduce((a, b) => a + b, 0), text: "Upkeep" });
+    }
   }
-  if (s.rules.interest && s.next.wave > 1) {
-    const earned = Math.min(150, Math.floor(s.bank / 25));
-    if (earned > 0) {
-      s.bank += earned;
-      say(s, "interest", W / 2, H - 700, { amount: earned, text: `Interest +${earned}` });
+  if (s.rules.interest && asc(s) < 6 && s.next.wave > 1) {
+    for (const who of rivals(s) ? playing(s) : [0]) {
+      const bank = purse(s, who);
+      const earned = has(s, "compound") ? Math.min(300, Math.floor((bank * 2) / 25)) : Math.min(150, Math.floor(bank / 25));
+      if (earned > 0) {
+        earn(s, who, earned);
+        say(s, "interest", W / 2, H - 700, { amount: earned, text: `Interest +${earned}`, ...(rivals(s) ? { seat: who } : {}) });
+      }
     }
   }
   s.wave = s.next.wave;
-  s.queue = s.next.spawns.map((sp) => ({ at: s.tick + 1 + sp.at, kind: sp.kind }));
+  // Rivals: every seat still in gets its own copy of the wave, at its own way in.
+  const spawns = rivals(s) ? s.next.spawns.flatMap((sp) => playing(s).map((owner) => ({ ...sp, owner }))) : s.next.spawns;
+  s.queue = spawns.map((sp) => ({ ...sp, at: s.tick + 1 + sp.at }));
+  if (wild(s)) {
+    s.weather = s.next.weather ?? null;
+    if (s.weather) {
+      say(s, s.weather, ...mid, { text: BULWARK_WEATHER[s.weather].label, tone: BULWARK_WEATHER[s.weather].tone });
+      if (s.weather === "quake") quake(s);
+    }
+  }
   s.next = null;
-  s.banner = { text: s.wave % 10 === 0 ? "Boss wave" : `Wave ${s.wave}`, until: s.tick + 110 };
+  s.banner = { text: s.wave % 10 === 0 ? "Boss wave" : s.weather ? `Wave ${s.wave} · ${BULWARK_WEATHER[s.weather].label}` : `Wave ${s.wave}`, until: s.tick + 110 };
   say(s, "wave", ...mid, { amount: s.wave });
+  if (!s.cleared && s.wave >= BULWARK_ASCENSION_CLEAR) {
+    s.cleared = true;
+    say(s, "cleared", ...mid, { amount: asc(s), text: asc(s) ? `Ascension ${asc(s)} cleared` : "Wave 30: ascension unlocked" });
+  }
 }
 
-function spawn(s: BulwarkState, kind: CreepKind) {
+/** A mutator taken (number `i` of the three on offer) by `seat` (-1: nobody chose, so the first). */
+function pickMutator(s: BulwarkState, i: number, seat: number) {
+  if (!s.offer) return;
+  const m = s.offer[clamp(i, 0, s.offer.length - 1)]!;
+  const before = toughOf(s);
+  s.mutators.push(m);
+  s.offer = null;
+  // What towers can take changes with it, in proportion.
+  const after = toughOf(s);
+  if (after !== before) {
+    for (const t of s.towers) {
+      t.maxHp = hpAt(s, t.kind, t.level);
+      t.hp = Math.max(1, Math.min(t.maxHp, Math.round((t.hp * after) / before)));
+    }
+  }
+  say(s, "mutator", W / 2, H / 2, { text: BULWARK_MUTATOR[m].label, tone: BULWARK_MUTATOR[m].tone, ...(seat >= 0 ? { seat } : {}) });
+}
+
+/**
+ * Wild's earthquake: every tower shaken (a fifth of what it can take, never down), and the ground
+ * cracks open up to two hexes of new road, each a bare hex between two road hexes far apart on the
+ * way down (a short cut that wasn't there).
+ */
+function quake(s: BulwarkState) {
+  for (const t of s.towers) t.hp = Math.max(1, t.hp - Math.floor(t.maxHp / 5));
+  const rand = nextRandom(s);
+  const w = waysOf(s);
+  const cracks: number[] = [];
+  for (let cell = 0; cell < COLS * ROWS; cell++) {
+    if (w.road[cell] || w.tower[cell]! >= 0) continue;
+    const roads = around(cell).filter((n) => w.road[n] && w.goal[n]! < FAR);
+    if (roads.length < 2) continue;
+    const far = Math.max(...roads.map((n) => w.goal[n]!)) - Math.min(...roads.map((n) => w.goal[n]!));
+    if (far >= 4) cracks.push(cell);
+  }
+  for (let i = 0; i < 2 && cracks.length; i++) {
+    const cell = cracks.splice(Math.floor(rand() * cracks.length), 1)[0]!;
+    s.laid.push(cell);
+    say(s, "laid", ...cellCentre(cell), { amount: 0, text: "Crack!" });
+  }
+  groundChanged(s);
+  say(s, "quake", W / 2, H / 2, { amount: cracks.length });
+}
+
+function spawn(s: BulwarkState, kind: CreepKind, more: { owner?: number; nemesis?: boolean } = {}) {
   if (s.creeps.length >= MAX_CREEPS) return;
   const base = CREEPS[kind];
   const n = s.wave - 1;
   // Tougher every wave, and faster than the gold comes in: sooner or later the gate falls.
-  const hp = Math.max(1, Math.round((base.hp * (100 + 12 * n + 2 * n * n) * s.rules.toughness) / 10_000));
-  // Each comes in at the next way in, round and round.
-  const door = s.spawned++ % s.entries.length;
+  const tough = (s.rules.toughness * (100 + 10 * asc(s))) / 100;
+  let hp = Math.max(1, Math.round((base.hp * (100 + 12 * n + 2 * n * n) * tough) / 10_000));
+  let bounty = base.bounty + Math.floor((base.bounty * n) / 12);
+  let pace = 100;
+  if (has(s, "small")) (hp = Math.max(1, Math.round((hp * 70) / 100)), (pace += 30));
+  if (has(s, "fatcats")) (hp = Math.round((hp * 125) / 100), (bounty = Math.round((bounty * 150) / 100)));
+  if (s.weather === "rush") (bounty *= 3, (pace += 50));
+  if (asc(s) >= 9) pace += 10;
+  if (kind === "mum") hp *= 6;
+  // Each comes in at the next way in, round and round (in Rivals, its seat's own).
+  const door = more.owner !== undefined ? laneOf(s, more.owner) : s.spawned++ % s.entries.length;
   const entry = s.entries[door]!;
   const [ex, ey] = cellCentre(entry);
   const fy = ey - CELL;
   const c: Creep = {
-    id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty: base.bounty + Math.floor((base.bounty * n) / 12),
+    id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty,
     x: ex, y: fy, door, fx: ex, fy, to: kind === "flyer" ? -1 : entry, part: 0, hold: 0, smash: siege(s) ? smashOf(s, kind) : 0,
   };
+  if (pace !== 100) c.pace = pace;
+  if (more.owner !== undefined) c.owner = more.owner;
+  if (more.nemesis && s.nemesis) {
+    // The nemesis: much more in it, worth much more, with a name and a hat for every time it got through.
+    c.hp = c.max = hp * (2 + s.nemesis.rank);
+    c.bounty = bounty * (5 + s.nemesis.rank);
+    c.name = s.nemesis.name;
+    c.rank = s.nemesis.rank;
+    say(s, "nemesis", ex, ey, { text: `${s.nemesis.name} is back`, amount: s.nemesis.rank });
+  }
   s.creeps.push(c);
 }
 
@@ -707,7 +1010,11 @@ function spawn(s: BulwarkState, kind: CreepKind) {
 // at all), so nobody is ever stuck and every game can end.
 
 const FAR = 1_000_000_000;
-const siege = (s: BulwarkState) => s.rules.mode === "siege";
+/** Siege's rules: in Siege, and in Wild, which is Siege and more. */
+const siege = (s: BulwarkState) => s.rules.mode === "siege" || s.rules.mode === "wild";
+/** Ticks a kind takes to lay a hex of road, and the most it lays in one go: a bridger lays short planks, fast. */
+const layTicks = (kind: CreepKind) => (kind === "bridger" ? 80 : BULWARK_ROAD_TICKS);
+const reachOf = (kind: CreepKind) => (kind === "bridger" ? 2 : BULWARK_ROAD_REACH);
 /** Ticks it takes a kind to knock a tower with `hp` down, a blow every SMASH_COOL. */
 const smashTicks = (hp: number, blow: number) => Math.ceil(hp / Math.max(1, blow)) * SMASH_COOL;
 
@@ -839,8 +1146,10 @@ export const BULWARK_ROAD_SHARE = 4;
 /** How much hurt the towers do in each hex, in points every 256 ticks, by the level each is at. */
 function danger(s: BulwarkState): Int32Array {
   const d = new Int32Array(COLS * ROWS);
+  const by = towersByCell(s);
   for (const t of s.towers) {
-    const level = TOWERS[t.kind].levels[t.level - 1]!;
+    const level = stat(s, t, by);
+    if (level.dmg <= 0) continue;
     const rate = Math.round((level.dmg * 256) / level.cool);
     const home = t.row * COLS + t.col;
     for (let c = 0; c < d.length; c++) if (hexDistance(home, c) <= level.range) d[c] = d[c]! + rate;
@@ -851,8 +1160,8 @@ function danger(s: BulwarkState): Int32Array {
 const exposed = (d: Int32Array, cell: number, ticks: number) => ticks + Math.floor((ticks * d[cell]! * DREAD) / 256);
 
 /** The price of laying a hex while standing on `cell`: a share of the time, and all the hurt. */
-const layPrice = (d: Int32Array, cell: number) =>
-  Math.ceil(BULWARK_ROAD_TICKS / BULWARK_ROAD_SHARE) + Math.floor((BULWARK_ROAD_TICKS * d[cell]! * DREAD) / 256);
+const layPrice = (d: Int32Array, cell: number, kind: CreepKind) =>
+  Math.ceil(layTicks(kind) / BULWARK_ROAD_SHARE) + Math.floor((layTicks(kind) * d[cell]! * DREAD) / 256);
 
 /** The cheapest way to the gate for a road-layer from road hex `here`, laying at most `reach` hexes: its price, and the hexes in order (not `here`). */
 function aStar(s: BulwarkState, w: Ways, d: Int32Array, here: number, behind: number, reach: number, kind: CreepKind, bare: (cell: number) => boolean): { price: number; path: number[] } | null {
@@ -917,7 +1226,7 @@ function aStar(s: BulwarkState, w: Ways, d: Int32Array, here: number, behind: nu
         price = best[n]! + exposed(d, g, walk);
         next = node(g, laid);
       } else if (laid < reach && bare(g)) {
-        price = best[n]! + layPrice(d, at) + exposed(d, g, walk);
+        price = best[n]! + layPrice(d, at, kind) + exposed(d, g, walk);
         next = node(g, laid + 1);
       } else continue;
       if (closed[next] || price >= best[next]!) continue;
@@ -942,14 +1251,15 @@ function planRoad(s: BulwarkState, me: Creep, here: number, behind: number, w: W
   for (const c of s.creeps) {
     if (c === me || !c.plan) continue;
     const ground = c.plan.filter((p) => !w.road[p]);
-    if (ground.length) crews++;
+    // Bridgers are a crew of their own: one of each kind at a time.
+    if (ground.length && c.kind === me.kind) crews++;
     for (const p of ground) taken.add(p);
   }
   const bare = (cell: number) => !w.road[cell] && w.tower[cell]! < 0 && !taken.has(cell);
   const d = danger(s);
   const stay = aStar(s, w, d, here, behind, 0, me.kind, bare);
   if (crews >= BULWARK_ROAD_CREWS) return stay?.path ?? null;
-  const dig = aStar(s, w, d, here, behind, BULWARK_ROAD_REACH, me.kind, bare);
+  const dig = aStar(s, w, d, here, behind, reachOf(me.kind), me.kind, bare);
   return (dig && (!stay || dig.price < stay.price) ? dig : stay)?.path ?? null;
 }
 
@@ -996,7 +1306,7 @@ function decide(s: BulwarkState, c: Creep, here: number): number | null {
     const plan = planRoad(s, c, here, from === here ? -1 : from, w);
     c.plan = plan?.length ? plan : undefined;
     c.planned = c.plan ? s.ways : undefined;
-    c.work = c.plan ? BULWARK_ROAD_TICKS : undefined;
+    c.work = c.plan ? layTicks(c.kind) : undefined;
     const at = worksOf(c, w.road);
     if (at !== undefined && !digging) say(s, "roadworks", ...cellCentre(at), { amount: c.plan!.filter((p) => !w.road[p]).length });
   }
@@ -1008,10 +1318,10 @@ function decide(s: BulwarkState, c: Creep, here: number): number | null {
     } else if (w.road[next]) {
       c.plan.shift();
       if (!c.plan.length) c.plan = c.work = c.planned = undefined;
-      else c.work = BULWARK_ROAD_TICKS;
+      else c.work = layTicks(c.kind);
       return next;
     } else {
-      c.work = (c.work ?? BULWARK_ROAD_TICKS) - 1;
+      c.work = (c.work ?? layTicks(c.kind)) - 1;
       if (c.work > 0) return null;
       s.laid.push(next);
       groundChanged(s);
@@ -1020,6 +1330,10 @@ function decide(s: BulwarkState, c: Creep, here: number): number | null {
     }
   }
   if (here === s.exit) return -1;
+  if (wild(s)) {
+    const own = wildStep(s, c, here, w);
+    if (own !== undefined) return own;
+  }
   const blow = c.smash;
   const map = blow > 0 ? w.smash.get(c.kind)! : w.walk;
   // Only ever a hex strictly nearer by its own map (so it can't go back and forth), and of those
@@ -1042,6 +1356,119 @@ function decide(s: BulwarkState, c: Creep, here: number): number | null {
   return best;
 }
 
+/** The richest tower on the field, to a gremlin: bait looks worth 400 more than went into it. */
+function richest(s: BulwarkState): Tower | null {
+  let best: Tower | null = null;
+  const worth = (t: Tower) => t.spent + (t.kind === "bait" ? 400 : 0);
+  for (const t of s.towers) if (!best || worth(t) > worth(best) || (worth(t) === worth(best) && t.id < best.id)) best = t;
+  return best;
+}
+
+/** Among road hexes around `here` with no tower, those that bring `far` down the most (strictly); between equals, its own choice. */
+function nearerBy(c: Creep, here: number, w: Ways, far: (cell: number) => number): number | null {
+  const now = far(here);
+  let best: number[] = [];
+  let bestFar = now;
+  for (const n of around(here)) {
+    if (!w.road[n] || w.tower[n]! >= 0) continue;
+    const f = far(n);
+    if (f < bestFar) (best = [n]), (bestFar = f);
+    else if (f === bestFar && best.length) best.push(n);
+  }
+  if (!best.length) return null;
+  return best[best.length > 1 ? choose(c, here, best.length) : 0]!;
+}
+
+/**
+ * Wild's walkers with minds of their own, at the middle of road hex `here`. Returns where to go (as
+ * `decide` does), or undefined to go the usual way.
+ *   - A saboteur near where a tower reaches digs in and goes three hexes underground, out of reach
+ *     of everything and through towers too, by the road as laid; then it comes up (never on a
+ *     tower) and can't dig again for four hexes.
+ *   - A gremlin goes for the richest tower (bait looks richest of all), and from beside it steals
+ *     gold every second, five times or until there is none; then it runs for the gate with it. Kill
+ *     it to get the gold back.
+ *   - A smasher with bait in reach (its lure) goes to it and stays smashing until it is down.
+ */
+function wildStep(s: BulwarkState, c: Creep, here: number, w: Ways): number | null | undefined {
+  if (c.kind === "saboteur") {
+    if ((c.under ?? 0) <= 0 && (c.dig ?? 0) <= 0) {
+      const by = towersByCell(s);
+      const watched = s.towers.some((t) => {
+        const st = stat(s, t, by);
+        return st.dmg > 0 && hexDistance(t.row * COLS + t.col, here) <= st.range + 1;
+      });
+      if (watched) {
+        c.under = 3;
+        say(s, "burrow", ...cellCentre(here), { tone: "brown" });
+      }
+    }
+    if ((c.under ?? 0) > 0) {
+      let next = -1;
+      for (const n of around(here)) if (w.road[n] && w.goal[n]! < w.goal[here]! && (next < 0 || w.goal[n]! < w.goal[next]! || (w.goal[n] === w.goal[next] && n < next))) next = n;
+      if (next < 0) return undefined;
+      c.under = c.under! - 1;
+      if (c.under <= 0) {
+        if (w.tower[next]! >= 0) c.under = 1;
+        else {
+          c.under = undefined;
+          c.dig = 4;
+          say(s, "surface", ...cellCentre(next), { tone: "brown" });
+        }
+      }
+      return next;
+    }
+    if ((c.dig ?? 0) > 0) c.dig = c.dig! - 1;
+    return undefined;
+  }
+  if (c.kind === "gremlin" && (c.stolen ?? 0) < 99) {
+    const target = richest(s);
+    if (!target) return undefined;
+    const home = target.row * COLS + target.col;
+    if (hexDistance(here, home) <= 1) {
+      if (c.hold <= 0) {
+        const take = Math.min(purse(s, target.seat), 4 + s.wave);
+        if (take > 0) {
+          earn(s, target.seat, -take);
+          c.pouch = (c.pouch ?? 0) + take;
+          say(s, "steal", ...centre(target.col, target.row), { amount: take, text: `−${take}`, seat: target.seat });
+        }
+        c.stolen = (c.stolen ?? 0) + 1;
+        c.hold = RATE;
+        if (c.stolen >= 5 || purse(s, target.seat) <= 0) c.stolen = 99;
+      }
+      return null;
+    }
+    // By road (round towers), to the nearest hex beside it.
+    const dist = new Int32Array(COLS * ROWS).fill(FAR);
+    const queue: number[] = [];
+    for (const n of around(home)) if (w.road[n] && w.tower[n]! < 0) (dist[n] = 0), queue.push(n);
+    for (let i = 0; i < queue.length; i++) for (const n of around(queue[i]!)) if (w.road[n] && w.tower[n]! < 0 && dist[n] === FAR) (dist[n] = dist[queue[i]!]! + 1), queue.push(n);
+    if (dist[here]! >= FAR) return undefined;
+    return nearerBy(c, here, w, (n) => dist[n]!) ?? undefined;
+  }
+  if (c.smash > 0) {
+    let bait: Tower | null = null;
+    let baitD = FAR;
+    for (const t of s.towers) {
+      if (t.kind !== "bait") continue;
+      const d = hexDistance(here, t.row * COLS + t.col);
+      if (d <= levelOf(t).extra && (d < baitD || (d === baitD && bait && t.id < bait.id))) (bait = t), (baitD = d);
+    }
+    if (!bait) return undefined;
+    if (baitD <= SMASH_REACH) return null;
+    const home = bait.row * COLS + bait.col;
+    return nearerBy(c, here, w, (n) => hexDistance(n, home)) ?? undefined;
+  }
+  return undefined;
+}
+
+/** A creep's speed this tick: its kind's, its pace, and frost. */
+function speedOf(c: Creep): number {
+  const base = c.pace ? Math.max(1, Math.round((CREEPS[c.kind].speed * c.pace) / 100)) : CREEPS[c.kind].speed;
+  return c.slow > 0 ? Math.max(1, Math.floor((base * c.slowTo) / 10)) : base;
+}
+
 /** Where along a step a walker is: from (fx, fy) towards its hex, `part` of CELL. Exact in whole numbers. */
 function onStep(c: Creep): [number, number] {
   const [tx, ty] = c.to >= 0 ? cellCentre(c.to) : [c.fx, c.fy + CELL];
@@ -1050,9 +1477,8 @@ function onStep(c: Creep): [number, number] {
 
 /** One tick of a walker. False once it is through the gate. */
 function walk(s: BulwarkState, c: Creep): boolean {
-  const data = CREEPS[c.kind];
   if (c.hold > 0) c.hold--;
-  let budget = c.slow > 0 ? Math.max(1, Math.floor((data.speed * c.slowTo) / 10)) : data.speed;
+  let budget = speedOf(c);
   for (let leg = 0; leg < 3 && budget > 0; leg++) {
     const go = Math.min(CELL - c.part, budget);
     c.part += go;
@@ -1078,9 +1504,11 @@ function walk(s: BulwarkState, c: Creep): boolean {
     const hex = hexAt(c.x, c.y);
     let near: Tower | null = null;
     let nearD = Infinity;
+    // Bait first, whatever else is near.
+    const baited = wild(s) && s.towers.some((t) => t.kind === "bait" && hexDistance(t.row * COLS + t.col, hex) <= SMASH_REACH);
     for (const t of s.towers) {
       const cell = t.row * COLS + t.col;
-      if (hexDistance(cell, hex) > SMASH_REACH) continue;
+      if (hexDistance(cell, hex) > SMASH_REACH || (baited && t.kind !== "bait")) continue;
       const [x, y] = centre(t.col, t.row);
       const d = (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y);
       if (d < nearD || (d === nearD && near && t.id < near.id)) {
@@ -1102,7 +1530,7 @@ function walk(s: BulwarkState, c: Creep): boolean {
 /** One tick of a flyer: straight from over its way in to under the gate. False once it is through. */
 function fly(s: BulwarkState, c: Creep): boolean {
   const { from, to, length } = flight(s, s.entries[c.door]!);
-  c.part += c.slow > 0 ? Math.max(1, Math.floor((CREEPS[c.kind].speed * c.slowTo) / 10)) : CREEPS[c.kind].speed;
+  c.part += speedOf(c);
   if (c.part >= length) return false;
   c.x = from[0] + Math.round(((to[0] - from[0]) * c.part) / length);
   c.y = from[1] + Math.round(((to[1] - from[1]) * c.part) / length);
@@ -1115,49 +1543,106 @@ function fly(s: BulwarkState, c: Creep): boolean {
 function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
   const [x, y] = centre(input.col, input.row);
   const refuse = (text: string) => say(s, "nope", x, y, { seat, text });
+  if (rivals(s) && s.livesBy[seat]! <= 0) return;
   if (input.cmd === "send") {
     if (s.next) startWave(s, true, seat);
     return;
   }
+  if (input.cmd === "hero" || (input.cmd === "build" && input.kind === "ryan")) {
+    if (!s.hero) return refuse("Ryan isn't here");
+    s.hero.tx = x;
+    s.hero.ty = y;
+    s.hero.seat = seat;
+    // One time in three he has something to say about it.
+    if (nextRandom(s)() < 1 / 3) grumble(s);
+    return;
+  }
+  if (input.cmd === "pick") {
+    if (!s.offer) return refuse("Nothing to pick");
+    pickMutator(s, input.col, seat);
+    return;
+  }
+  if (input.cmd === "raid") return raid(s, seat, input.col);
   const standing = towerAt(s, input.col, input.row);
+  const kind = input.kind === "ryan" ? "dart" : input.kind;
   if (input.cmd === "build") {
-    const level = TOWERS[input.kind].levels[0];
+    const cost = costOf(s, kind, 1);
     const cell = input.row * COLS + input.col;
+    if (!wild(s) && !BULWARK_TOWERS.includes(kind)) return refuse("Only in Wild");
     if (!BULWARK_BUILD_ON_ROAD[s.rules.mode] && s.road.includes(cell)) return refuse("That's the road");
     if (standing) return refuse("Something is there");
-    if (s.bank < level.cost) return refuse("Not enough gold");
+    if (!mayBuild(s, seat, cell)) return refuse(`That's ${who(s.zones[cell]! % s.seats)}'s side`);
+    if (purse(s, seat) < cost) return refuse("Not enough gold");
     if (siege(s)) {
       if (trodden(s, cell)) return refuse("Something is in the way");
       if (waysOf(s).road[cell] && !leavesAWay(s, cell)) return refuse("That would close the way");
     }
-    s.bank -= level.cost;
-    s.towers.push({ id: s.nextId++, kind: input.kind, col: input.col, row: input.row, level: 1, cool: 0, spent: level.cost, seat, aim: 27000, hp: level.hp, maxHp: level.hp });
+    earn(s, seat, -cost);
+    const hp = hpAt(s, kind, 1);
+    s.towers.push({ id: s.nextId++, kind, col: input.col, row: input.row, level: 1, cool: 0, spent: cost, seat, aim: 27000, hp, maxHp: hp });
     if (siege(s)) groundChanged(s);
-    say(s, "built", x, y, { seat, tone: TOWERS[input.kind].tone, level: 1 });
+    say(s, "built", x, y, { seat, tone: TOWERS[kind].tone, level: 1 });
   } else if (input.cmd === "upgrade") {
     if (!standing) return refuse("Nothing there");
-    const level = TOWERS[standing.kind].levels[standing.level];
-    if (!level) return refuse("As good as it gets");
-    if (s.bank < level.cost) return refuse("Not enough gold");
-    s.bank -= level.cost;
+    if (rivals(s) && standing.seat !== seat) return refuse("Not yours");
+    if (!TOWERS[standing.kind].levels[standing.level]) return refuse("As good as it gets");
+    const cost = costOf(s, standing.kind, standing.level + 1);
+    if (purse(s, seat) < cost) return refuse("Not enough gold");
+    earn(s, seat, -cost);
     standing.level++;
-    standing.spent += level.cost;
+    standing.spent += cost;
     // Stronger walls too: what it has taken stays taken.
-    standing.hp += level.hp - standing.maxHp;
-    standing.maxHp = level.hp;
+    const hp = hpAt(s, standing.kind, standing.level);
+    standing.hp += hp - standing.maxHp;
+    standing.maxHp = hp;
     if (siege(s)) groundChanged(s);
     say(s, "upgraded", x, y, { seat, amount: standing.level, tone: TOWERS[standing.kind].tone, level: standing.level });
   } else if (input.cmd === "sell") {
     if (!standing) return refuse("Nothing there");
+    if (rivals(s) && standing.seat !== seat) return refuse("Not yours");
+    if (has(s, "thick")) return refuse("Thick walls: they can't be sold");
     // A tower that has been hurt sells for less: 70% of what went in, times what is left of it.
-    const back = sellValue(standing);
-    s.bank += back;
+    const back = sellValue(standing, s);
+    earn(s, seat, back);
     s.towers = s.towers.filter((t) => t !== standing);
     if (siege(s)) groundChanged(s);
     say(s, "sold", x, y, { seat, amount: back, text: `+${back}` });
   }
 }
-const sellValue = (t: Tower) => (t.hp >= t.maxHp ? Math.floor((t.spent * 7) / 10) : Math.floor((t.spent * 7 * t.hp) / (10 * t.maxHp)));
+const sellValue = (t: Tower, s?: BulwarkState) => {
+  const share = s && has(s, "pincher") ? 4 : 7;
+  return t.hp >= t.maxHp ? Math.floor((t.spent * share) / 10) : Math.floor((t.spent * share * t.hp) / (10 * t.maxHp));
+};
+
+/** What a raid costs on this wave. */
+const raidCost = (s: BulwarkState) => 60 + 6 * s.wave;
+/** How many runners a raid sends. */
+const RAID_SIZE = 6;
+/**
+ * A raid: Rivals, gold for six runners down another seat's way in, on top of its wave; the
+ * traitor, the shared gold for six runners at the gate (and nobody is told who sent them).
+ */
+function raid(s: BulwarkState, seat: number, target: number) {
+  const mid: [number, number] = [W / 2, H / 2];
+  const traitor = s.rules.crew === "traitor" && seat === s.traitor;
+  if (!rivals(s) && !traitor) return say(s, "nope", ...mid, { seat, text: "No raids in this game" });
+  const at = clamp(target, 0, s.seats - 1);
+  if (rivals(s) && (at === seat || s.livesBy[at]! <= 0)) return say(s, "nope", ...mid, { seat, text: "Pick someone still standing" });
+  const cost = raidCost(s);
+  if (purse(s, seat) < cost) return say(s, "nope", ...mid, { seat, text: "Not enough gold" });
+  earn(s, seat, -cost);
+  for (let i = 0; i < RAID_SIZE; i++) s.queue.push({ at: s.tick + 20 + i * 18, kind: "runner", ...(rivals(s) ? { owner: at } : {}) });
+  s.queue.sort((a, b) => a.at - b.at);
+  say(s, "raid", ...cellCentre(s.entries[rivals(s) ? laneOf(s, at) : 0]!), rivals(s) ? { seat, amount: at, text: `${who(seat)} raids ${who(at)}` } : { text: "Somebody sent runners!" });
+}
+
+/** Ryan says something. */
+function grumble(s: BulwarkState) {
+  if (!s.hero) return;
+  const line = RYAN_GRUMBLES[Math.floor(nextRandom(s)() * RYAN_GRUMBLES.length)]!;
+  s.hero.grumble = s.tick + RATE * 15;
+  say(s, "grumble", s.hero.x, s.hero.y - 300, { text: line, tone: "gold" });
+}
 
 // ---- A tick --------------------------------------------------------------------------------------
 
@@ -1166,9 +1651,77 @@ function hurt(s: BulwarkState, c: Creep, dmg: number, piercing: boolean, seat: n
   const through = piercing ? dmg : Math.max(1, dmg - CREEPS[c.kind].armour * 2);
   c.hp -= through;
   if (c.hp <= 0) {
-    s.bank += c.bounty;
+    earn(s, seat, c.bounty + (c.pouch ?? 0));
     s.kills++;
     s.scores[seat] = s.scores[seat]! + c.bounty * 10;
+  }
+}
+
+/** Ryan's walk speed, and how hard and how often he hits: everything on his hex and the six around it. */
+const RYAN_SPEED = 9;
+const RYAN_COOL = 50;
+const ryanHit = (s: BulwarkState) => 30 + 8 * Math.max(1, s.wave);
+
+/** Wild: a tick of Ryan. He walks straight to where he was sent, over anything, and hits what is near him (not flyers, nor what is underground). */
+function heroTick(s: BulwarkState, hexes: Map<Creep, number>) {
+  const h = s.hero;
+  if (!h) return;
+  const dx = h.tx - h.x;
+  const dy = h.ty - h.y;
+  const far = Math.round(Math.sqrt(dx * dx + dy * dy));
+  if (far <= RYAN_SPEED) [h.x, h.y] = [h.tx, h.ty];
+  else [h.x, h.y] = [h.x + Math.round((dx * RYAN_SPEED) / far), h.y + Math.round((dy * RYAN_SPEED) / far)];
+  if (h.cool > 0) h.cool--;
+  else {
+    const home = hexAt(h.x, h.y);
+    const near = s.creeps.filter((c) => c.kind !== "flyer" && !c.under && c.hp > 0 && hexDistance(home, hexes.get(c)!) <= 1);
+    if (near.length) {
+      for (const c of near) hurt(s, c, ryanHit(s), false, h.seat);
+      h.cool = RYAN_COOL;
+      say(s, "slam", h.x, h.y, { amount: near.length, tone: "gold" });
+    }
+  }
+  if (s.tick >= h.grumble) grumble(s);
+}
+
+/** Wild: healers patch up everything on their hex and the six around it, a twentieth of what it can take, every second. */
+function healTick(s: BulwarkState, hexes: Map<Creep, number>) {
+  for (const healer of s.creeps) {
+    if (healer.kind !== "healer" || healer.hold > 0 || healer.hp <= 0) continue;
+    const home = hexes.get(healer)!;
+    let any = 0;
+    for (const c of s.creeps) {
+      if (c === healer || c.hp <= 0 || c.hp >= c.max || c.kind === "flyer" || hexDistance(home, hexes.get(c)!) > 1) continue;
+      c.hp = Math.min(c.max, c.hp + Math.max(1, Math.floor(c.max / 20)));
+      any++;
+    }
+    if (any) {
+      healer.hold = RATE;
+      say(s, "heal", healer.x, healer.y, { amount: any, tone: "lime" });
+    }
+  }
+}
+
+/** Something got through the gate. */
+function through(s: BulwarkState, c: Creep) {
+  const [gx, gy] = cellCentre(s.exit);
+  const at: [number, number] = [gx, Math.min(H - 150, gy + CELL)];
+  s.leaked++;
+  if (c.kind === "mum") {
+    // Mum costs no lives, only dignity: points off everyone (and gold off nobody).
+    const off = 200 * Math.max(1, s.wave);
+    s.scores = s.scores.map((n) => Math.max(0, n - off));
+    say(s, "leak", ...at, { amount: 0, text: "Mum got through. Embarrassing." });
+    return;
+  }
+  const lost = CREEPS[c.kind].lives;
+  if (rivals(s) && c.owner !== undefined) s.livesBy[c.owner] = Math.max(0, s.livesBy[c.owner]! - lost);
+  else s.lives -= lost;
+  say(s, "leak", ...at, { amount: lost, text: `−${lost}`, ...(c.owner !== undefined ? { seat: c.owner } : {}) });
+  // Wild: it comes back next wave, with a name, and a hat for every time it has got through.
+  if (wild(s) && c.kind !== "boss" && c.kind !== "splitling") {
+    if (c.name) s.nemesis = { kind: c.kind, name: c.name, rank: (c.rank ?? 1) + 1 };
+    else if (!s.nemesis) s.nemesis = { kind: c.kind, name: NEMESIS_NAMES[Math.floor(nextRandom(s)() * NEMESIS_NAMES.length)]!, rank: 1 };
   }
 }
 
@@ -1186,37 +1739,54 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
   }
 
   // The wave: what is due comes on. Once the last has, the clock starts for the next.
-  while (s.queue.length && s.queue[0]!.at <= s.tick) spawn(s, s.queue.shift()!.kind);
-  if (!s.queue.length && !s.next) s.next = { wave: s.wave + 1, at: s.tick + (s.wave === 0 ? FIRST_BREATH : BREATH), spawns: composeWave(s, s.wave + 1) };
+  while (s.queue.length && s.queue[0]!.at <= s.tick) {
+    const sp = s.queue.shift()!;
+    spawn(s, sp.kind, sp.owner !== undefined || sp.nemesis ? { ...(sp.owner !== undefined ? { owner: sp.owner } : {}), ...(sp.nemesis ? { nemesis: true } : {}) } : {});
+  }
+  if (!s.queue.length && !s.next) {
+    const wave = s.wave + 1;
+    const breath = s.wave === 0 ? FIRST_BREATH : asc(s) >= 3 ? RATE * 9 : BREATH;
+    const spawns = composeWave(s, wave);
+    if (wild(s)) {
+      const w = wildWave(s, wave, spawns);
+      s.next = { wave, at: s.tick + breath, spawns: w.spawns, weather: w.weather };
+    } else s.next = { wave, at: s.tick + breath, spawns };
+  }
   if (s.next && s.tick >= s.next.at) startWave(s, false);
 
   // Everything walks, or flies. What gets to the end is through the gate.
-  const [gx, gy] = cellCentre(s.exit);
   s.creeps = s.creeps.filter((c) => {
-    const through = c.kind === "flyer" ? !fly(s, c) : !walk(s, c);
+    const out = c.kind === "flyer" ? !fly(s, c) : !walk(s, c);
     if (c.slow > 0) c.slow--;
-    if (through) {
-      s.lives -= CREEPS[c.kind].lives;
-      s.leaked++;
-      say(s, "leak", gx, Math.min(H - 150, gy + CELL), { amount: CREEPS[c.kind].lives, text: `−${CREEPS[c.kind].lives}` });
-      return false;
-    }
-    return true;
+    if (out) through(s, c);
+    return !out;
   });
   // The hex each is in, once all have moved.
   const hexes = new Map<Creep, number>();
   for (const c of s.creeps) hexes.set(c, hexAt(c.x, c.y));
+  if (wild(s)) {
+    heroTick(s, hexes);
+    healTick(s, hexes);
+  }
 
   // The towers.
+  const by = wild(s) ? towersByCell(s) : undefined;
+  const traitorRand = s.rules.crew === "traitor" && s.traitor >= 0 ? nextRandom(s) : null;
   for (const t of s.towers) {
     if (t.cool > 0) {
       t.cool--;
       continue;
     }
-    const level = levelOf(t);
+    const level = stat(s, t, by);
+    if (level.dmg <= 0) continue;
     const [tx, ty] = centre(t.col, t.row);
     const home = t.row * COLS + t.col;
-    const inReach = (c: Creep) => c.hp > 0 && hexDistance(home, hexes.get(c)!) <= level.range;
+    const inReach = (c: Creep) => c.hp > 0 && !c.under && hexDistance(home, hexes.get(c)!) <= level.range;
+    // The traitor's towers miss half their shots (and say nothing about it).
+    const misses = traitorRand !== null && t.seat === s.traitor && traitorRand() < 0.5;
+    const hit = (c: Creep, dmg: number, piercing: boolean) => {
+      if (!misses) hurt(s, c, dmg, piercing, t.seat);
+    };
     if (t.kind === "frost") {
       let any = false;
       for (const c of s.creeps) {
@@ -1225,7 +1795,7 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
         // The coldest tower in reach is the one that counts.
         c.slowTo = Math.min(c.slow > 0 ? c.slowTo : 10, level.extra);
         c.slow = 45;
-        hurt(s, c, level.dmg, true, t.seat);
+        hit(c, level.dmg, true);
       }
       if (any) {
         t.cool = level.cool;
@@ -1248,12 +1818,14 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
       // Everything on the hex where it lands and within `extra` hexes of it.
       const landed = hexes.get(target)!;
       for (const c of s.creeps) {
-        if (c.kind === "flyer" || c.hp <= 0) continue;
-        if (hexDistance(landed, hexes.get(c)!) <= level.extra) hurt(s, c, level.dmg, false, t.seat);
+        if (c.kind === "flyer" || c.hp <= 0 || c.under) continue;
+        if (hexDistance(landed, hexes.get(c)!) <= level.extra) hit(c, level.dmg, false);
       }
       say(s, "shell", tx, ty, { to: [x, y], amount: level.extra, tone, level: t.level });
     } else if (t.kind === "tesla") {
-      // It jumps from one to the nearest it hasn't touched, a little weaker each time.
+      // It jumps from one to the nearest it hasn't touched, a little weaker each time. Wild: with a
+      // frost tower beside it, what is slowed takes it twice over (Shatter).
+      const shatter = wild(s) && around(home).some((n) => by?.get(n)?.kind === "frost");
       const struck = new Set<Creep>();
       let from: [number, number] = [tx, ty];
       let at: Creep | null = target;
@@ -1262,7 +1834,7 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
         struck.add(at);
         const here: [number, number] = [at.x, at.y];
         const hex = hexes.get(at)!;
-        hurt(s, at, dmg, true, t.seat);
+        hit(at, shatter && at.slow > 0 ? dmg * 2 : dmg, true);
         say(s, "zap", from[0], from[1], { to: here, tone, amount: jump + 1, level: t.level });
         from = here;
         dmg = Math.max(1, Math.floor((dmg * 8) / 10));
@@ -1271,7 +1843,7 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
         let nearestHex = TESLA_HOP + 1;
         let nearestD = Infinity;
         for (const c of s.creeps) {
-          if (struck.has(c) || c.hp <= 0) continue;
+          if (struck.has(c) || c.hp <= 0 || c.under) continue;
           const hops = hexDistance(hex, hexes.get(c)!);
           if (hops > TESLA_HOP) continue;
           const dist = (c.x - here[0]) * (c.x - here[0]) + (c.y - here[1]) * (c.y - here[1]);
@@ -1284,22 +1856,60 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
         at = nearest;
       }
     } else {
-      hurt(s, target, level.dmg, false, t.seat);
+      hit(target, level.dmg, false);
       say(s, t.kind === "sniper" ? "snipe" : "shot", tx, ty, { to: [x, y], tone, level: t.level });
     }
   }
 
+  const born: Creep[] = [];
   s.creeps = s.creeps.filter((c) => {
     if (c.hp > 0) return true;
     const { x, y } = c;
     say(s, c.kind === "boss" ? "boss-down" : "pop", x, y, { amount: CREEPS[c.kind].r, tone: CREEPS[c.kind].tone, ...(c.bounty >= 8 ? { text: `+${c.bounty}` } : {}) });
+    if (c.pouch) say(s, "pouch", x, y, { amount: c.pouch, text: `+${c.pouch} back` });
+    if (c.name) {
+      if (s.nemesis?.name === c.name) s.nemesis = null;
+      say(s, "nemesis-down", x, y, { text: `${c.name} is gone for good`, amount: c.rank ?? 1 });
+    }
+    // A splitter bursts into two splitlings, each with a third of what it had, carrying on its step.
+    if (c.kind === "splitter") {
+      for (let i = 0; i < 2 && s.creeps.length + born.length < MAX_CREEPS; i++) {
+        const hp = Math.max(1, Math.round((c.max * 35) / 100));
+        born.push({ ...c, id: s.nextId++, kind: "splitling", hp, max: hp, bounty: Math.max(1, Math.floor(c.bounty / 4)), slow: 0, slowTo: 10, hold: 0, smash: 0, part: Math.min(CELL, c.part + i * 60), name: undefined, rank: undefined, pouch: undefined });
+      }
+      say(s, "split", x, y, { tone: "violet" });
+    }
     return false;
   });
+  for (const c of born) {
+    delete c.name;
+    delete c.rank;
+    delete c.pouch;
+    if (c.plan) delete c.plan;
+    s.creeps.push(c);
+  }
 
-  if (s.lives <= 0) {
+  if (rivals(s)) {
+    const left = playing(s);
+    for (let seat = 0; seat < s.seats; seat++) {
+      if (s.livesBy[seat]! <= 0 && s.towers.some((t) => t.seat === seat)) {
+        // Out: its towers crumble.
+        s.towers = s.towers.filter((t) => t.seat !== seat);
+        if (siege(s)) groundChanged(s);
+        say(s, "out", W / 2, H / 2, { seat, text: `${who(seat)} is out` });
+      }
+    }
+    if (left.length <= 1) {
+      if (left.length === 1) s.scores[left[0]!] = s.scores[left[0]!]! + 5000;
+      s.phase = "over";
+      s.banner = { text: left.length === 1 ? `${who(left[0]!)} holds out` : "Every gate has fallen", until: Number.MAX_SAFE_INTEGER };
+      say(s, "over", W / 2, H / 2);
+    }
+  } else if (s.lives <= 0) {
     s.lives = 0;
     s.phase = "over";
-    s.banner = { text: "The gate has fallen", until: Number.MAX_SAFE_INTEGER };
+    s.banner = { text: s.rules.crew === "traitor" && s.traitor >= 0 ? `The gate has fallen. ${who(s.traitor)} was the traitor` : "The gate has fallen", until: Number.MAX_SAFE_INTEGER };
+    if (s.rules.crew === "traitor" && s.traitor >= 0) s.scores[s.traitor] = s.scores[s.traitor]! + 10_000;
     say(s, "over", W / 2, H / 2);
   }
 }
@@ -1309,6 +1919,10 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
 const crew = (s: BulwarkState) => s.scores.reduce((sum, n) => sum + n, 0);
 
 function buildOf(s: BulwarkState): ArcadeBuild {
+  const by = towersByCell(s);
+  const shop: ArcadeBuild["shop"] = (wild(s) ? BULWARK_WILD_TOWERS : BULWARK_TOWERS).map((key) => ({ key, label: TOWERS[key].label, cost: costOf(s, key, 1), hint: TOWERS[key].hint, range: TOWERS[key].levels[0].range, tone: TOWERS[key].tone }));
+  if (s.hero) shop.push({ key: "ryan", label: "Ryan", cost: 0, hint: "Not a tower: Ryan himself. Pick him, then tap where he should go. He hits everything on his hex and the six around it.", range: 1, tone: "gold" });
+  const named = <K extends string>(table: Record<K, { label: string; hint: string; tone: string }>, key: K) => ({ key, ...table[key] });
   return {
     cols: COLS,
     rows: ROWS,
@@ -1321,30 +1935,80 @@ function buildOf(s: BulwarkState): ArcadeBuild {
     exit: s.exit,
     // In Siege the road may be built on too, where a way down is left: the game says no when it isn't.
     closed: BULWARK_BUILD_ON_ROAD[s.rules.mode] ? [] : s.road,
-    ...(siege(s) ? { laid: [...s.laid], works: s.creeps.flatMap((c) => {
-          const at = worksOf(c, waysOf(s).road);
-          return at === undefined ? [] : [at];
-        }) } : {}),
-    bank: s.bank,
-    lives: s.lives,
-    shop: BULWARK_TOWERS.map((key) => ({ key, label: TOWERS[key].label, cost: TOWERS[key].levels[0].cost, hint: TOWERS[key].hint, range: TOWERS[key].levels[0].range, tone: TOWERS[key].tone })),
-    built: s.towers.map((t) => ({ id: t.id, col: t.col, row: t.row, key: t.kind, label: TOWERS[t.kind].label, level: t.level, maxLevel: 3, upgrade: TOWERS[t.kind].levels[t.level]?.cost ?? null, sell: sellValue(t), range: levelOf(t).range, seat: t.seat, ...(t.hp < t.maxHp ? { health: Math.round((t.hp * 1000) / t.maxHp) } : {}) })),
-    next: s.next && s.phase === "play" ? { wave: s.next.wave, inTicks: Math.max(0, s.next.at - s.tick), bonus: sendBonus(s), preview: preview(s.next.spawns) } : null,
+    ...(siege(s)
+      ? {
+          laid: [...s.laid],
+          works: s.creeps.flatMap((c) => {
+            const at = worksOf(c, waysOf(s).road);
+            return at === undefined ? [] : [at];
+          }),
+        }
+      : {}),
+    bank: rivals(s) ? s.banks[0]! : s.bank,
+    lives: rivals(s) ? s.livesBy[0]! : s.lives,
+    shop,
+    built: s.towers.map((t) => {
+      const next = TOWERS[t.kind].levels[t.level] ? costOf(s, t.kind, t.level + 1) : null;
+      const combo = comboOf(s, t, by);
+      return { id: t.id, col: t.col, row: t.row, key: t.kind, label: TOWERS[t.kind].label, level: t.level, maxLevel: 3, upgrade: next, sell: has(s, "thick") ? 0 : sellValue(t, s), range: stat(s, t, by).range, seat: t.seat, ...(t.hp < t.maxHp ? { health: Math.round((t.hp * 1000) / t.maxHp) } : {}), ...(combo ? { combo } : {}) };
+    }),
+    next:
+      s.next && s.phase === "play"
+        ? { wave: s.next.wave, inTicks: Math.max(0, s.next.at - s.tick), bonus: sendBonus(s), preview: preview(s.next.spawns, s), ...(s.next.weather ? { weather: named(BULWARK_WEATHER, s.next.weather) } : {}) }
+        : null,
+    ...(rivals(s) ? { banks: [...s.banks], livesBy: [...s.livesBy] } : {}),
+    ...(s.offer ? { offer: s.offer.map((m) => named(BULWARK_MUTATOR, m)) } : {}),
+    ...(s.mutators.length ? { mutators: s.mutators.map((m) => named(BULWARK_MUTATOR, m)) } : {}),
+    ...(s.weather ? { weather: named(BULWARK_WEATHER, s.weather) } : {}),
+    ...(lanes(s) ? { zones: [...s.zones] } : {}),
+    ...(lanes(s) || rivals(s) ? { lanes: Array.from({ length: s.seats }, (_, seat) => laneOf(s, seat)) } : {}),
+    ...(rivals(s) || (s.rules.crew === "traitor" && s.traitor >= 0) ? { raid: raidCost(s) } : {}),
+    ...(s.rules.crew === "traitor" && s.traitor >= 0
+      ? {
+          secrets: Array.from({ length: s.seats }, (_, seat) => ({
+            seat,
+            text:
+              seat === s.traitor
+                ? "You are the traitor. Your towers miss half their shots, and you can spend the gold on raids at the gate (R). Let the gate fall without being found out."
+                : "One of you is a traitor: their towers miss half their shots, and they can send runners. Watch the gold.",
+          })),
+        }
+      : {}),
   };
 }
 
 function view(s: BulwarkState): ArcadeView {
   const things: ArcadeThing[] = [];
+  const by = towersByCell(s);
   for (const t of s.towers) {
     const [x, y] = centre(t.col, t.row);
-    things.push({ id: t.id, kind: `tower:${t.kind}`, x, y, r: 200, tone: TOWERS[t.kind].tone, angle: t.aim, level: t.level, range: levelOf(t).range, seat: t.seat, ...(t.hp < t.maxHp ? { health: Math.round((t.hp * 1000) / t.maxHp) } : {}) });
+    const combo = comboOf(s, t, by);
+    things.push({ id: t.id, kind: `tower:${t.kind}`, x, y, r: 200, tone: TOWERS[t.kind].tone, angle: t.aim, level: t.level, range: stat(s, t, by).range, seat: t.seat, ...(t.hp < t.maxHp ? { health: Math.round((t.hp * 1000) / t.maxHp) } : {}), ...(combo ? { mark: "combo" } : {}) });
   }
   // Walkers first, flyers over them, the ones nearest the gate on top.
   for (const c of [...s.creeps].sort((a, b) => Number(a.kind === "flyer") - Number(b.kind === "flyer") || a.d - b.d)) {
     const { x, y } = c;
-    things.push({ id: c.id, kind: `creep:${c.kind}`, x, y, r: CREEPS[c.kind].r, tone: CREEPS[c.kind].tone, health: Math.max(0, Math.round((c.hp * 1000) / c.max)), ...(c.slow > 0 ? { mark: "slowed" } : {}) });
+    const mark = c.under ? "under" : c.name ? "nemesis" : c.slow > 0 ? "slowed" : undefined;
+    things.push({
+      id: c.id,
+      kind: `creep:${c.kind}`,
+      x,
+      y,
+      r: CREEPS[c.kind].r + (c.rank ? 30 * Math.min(4, c.rank) : 0),
+      tone: CREEPS[c.kind].tone,
+      health: Math.max(0, Math.round((c.hp * 1000) / c.max)),
+      ...(mark ? { mark } : {}),
+      ...(c.under ? { ghost: true } : {}),
+      ...(c.name ? { label: c.name, level: c.rank } : {}),
+      ...(c.owner !== undefined ? { seat: c.owner } : {}),
+    });
+  }
+  if (s.hero) {
+    const h = s.hero;
+    things.push({ id: 0, kind: "hero:ryan", x: h.x, y: h.y, r: 230, tone: "gold", angle: heading8(h.tx - h.x || 1, h.ty - h.y), range: 1, level: 1, ...(h.cool > RYAN_COOL - 12 ? { mark: "slam" } : {}) });
   }
   const boss = s.creeps.find((c) => c.kind === "boss");
+  const nemesis = !boss ? s.creeps.find((c) => c.name) : undefined;
   return {
     game: "bulwark",
     tick: s.tick,
@@ -1354,17 +2018,17 @@ function view(s: BulwarkState): ArcadeView {
     things,
     pilots: s.scores.map((score, seat) => ({
       seat,
-      playing: s.phase === "play",
+      playing: s.phase === "play" && (!rivals(s) || s.livesBy[seat]! > 0),
       score,
-      lives: s.lives,
+      lives: rivals(s) ? s.livesBy[seat]! : s.lives,
       stats: [
-        { key: "gold", label: "Gold", value: s.bank },
+        { key: "gold", label: "Gold", value: purse(s, seat) },
         { key: "towers", label: "Towers", value: s.towers.filter((t) => t.seat === seat).length },
       ],
     })),
     score: crew(s),
-    stage: s.wave === 0 ? "Get ready" : s.wave % 10 === 0 ? `Wave ${s.wave} · Boss` : `Wave ${s.wave}`,
-    ...(boss ? { boss: { name: "The Ram", health: Math.max(0, Math.round((boss.hp * 1000) / boss.max)) } } : {}),
+    stage: s.wave === 0 ? "Get ready" : s.wave % 10 === 0 ? `Wave ${s.wave} · Boss` : s.weather ? `Wave ${s.wave} · ${BULWARK_WEATHER[s.weather].label}` : `Wave ${s.wave}`,
+    ...(boss ? { boss: { name: "The Ram", health: Math.max(0, Math.round((boss.hp * 1000) / boss.max)) } } : nemesis ? { boss: { name: nemesis.name!, health: Math.max(0, Math.round((nemesis.hp * 1000) / nemesis.max)) } } : {}),
     ...(s.banner ? { banner: s.banner.text } : {}),
     build: buildOf(s),
     events: s.events,
@@ -1383,13 +2047,35 @@ const PLAN: TowerKind[] = ["dart", "dart", "frost", "mortar", "dart", "tesla", "
  * when nothing is left on the road. It gives one command at a time and waits for it to be seen.
  */
 function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number = Math.random): BulwarkInput {
-  if (s.phase === "over" || seat >= s.seats) return IDLE;
+  if (s.phase === "over" || seat >= s.seats || (rivals(s) && s.livesBy[seat]! <= 0)) return IDLE;
   const held = { ...IDLE, n: s.seen[seat] ?? 0 };
   // It thinks a few times a second, not every tick, and each seat on its own beat.
   if ((s.tick + seat * 7) % 20 !== 0) return held;
   const skill = style.skill ?? 0.7;
   const act = (cmd: BulwarkInput["cmd"], col = 0, row = 0, kind: TowerKind = "dart"): BulwarkInput => ({ n: (s.seen[seat] ?? 0) + 1, cmd, col, row, kind });
   if (rand() < (style.sloppy ?? 0.05) * 0.5) return held;
+  const gold = purse(s, seat);
+  const first = playing(s)[0] ?? 0;
+
+  // Wild: a mutator to its taste; Ryan sent to whatever is furthest along on foot.
+  if (s.offer && seat === first) {
+    const pick = BOT_MUTATOR_TASTE.find((m) => s.offer!.includes(m));
+    return act("pick", s.offer.indexOf(pick ?? s.offer[0]!));
+  }
+  if (s.hero && seat === first && s.tick % 300 < 20) {
+    const lead = s.creeps.filter((c) => c.kind !== "flyer" && !c.under).sort((a, b) => b.d - a.d || a.id - b.id)[0];
+    if (lead) {
+      const cell = hexAt(lead.x, lead.y);
+      const [hx, hy] = cellCentre(cell);
+      if (Math.abs(hx - s.hero.tx) + Math.abs(hy - s.hero.ty) > CELL) return act("hero", cell % COLS, Math.floor(cell / COLS));
+    }
+  }
+  // Raids: a rival with gold to spare sends runners at whoever has most lives; the traitor, now and then, at the gate.
+  if (rivals(s) && gold >= raidCost(s) + 400 && s.wave >= 3 && s.tick % 600 < 20) {
+    const target = playing(s).filter((o) => o !== seat).sort((a, b) => s.livesBy[b]! - s.livesBy[a]! || a - b)[0];
+    if (target !== undefined) return act("raid", target);
+  }
+  if (s.rules.crew === "traitor" && seat === s.traitor && gold >= raidCost(s) + 150 && s.wave >= 2 && rand() < 0.04) return act("raid");
 
   // What it covers: the roads, and in Siege the road the waves have laid as well.
   const roads = [...s.road, ...s.laid];
@@ -1409,23 +2095,23 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
   const mine = s.towers.filter((t) => t.seat === seat);
   const kind = PLAN[s.towers.length % PLAN.length]!;
   // Siege: road being laid is a short cut past everything, so a dart goes where it is being laid.
-  if (siege(s) && s.towers.length < BULWARK_BOT_MAX_TOWERS && s.bank >= TOWERS.dart.levels[0].cost) {
+  if (siege(s) && s.towers.length < BULWARK_BOT_MAX_TOWERS && gold >= costOf(s, "dart", 1)) {
     for (const c of s.creeps) {
       const at = worksOf(c, waysOf(s).road);
-      if (at !== undefined && !towerAt(s, at % COLS, Math.floor(at / COLS)) && !trodden(s, at)) return act("build", at % COLS, Math.floor(at / COLS), "dart");
+      if (at !== undefined && !towerAt(s, at % COLS, Math.floor(at / COLS)) && !trodden(s, at) && mayBuild(s, seat, at)) return act("build", at % COLS, Math.floor(at / COLS), "dart");
     }
   }
   const wantUpgrades = s.towers.length >= 5 + Math.floor(s.wave / 2) || s.towers.length >= BULWARK_BOT_UPGRADE_AT;
   // Siege: a dart's worth kept back, for road being laid.
-  const reserve = siege(s) ? TOWERS.dart.levels[0].cost : 0;
-  if (!wantUpgrades && s.bank >= TOWERS[kind].levels[0].cost + reserve) {
+  const reserve = siege(s) ? costOf(s, "dart", 1) : 0;
+  if (!wantUpgrades && gold >= costOf(s, kind, 1) + reserve) {
     const range = TOWERS[kind].levels[0].range;
     let best = -1;
     let bestScore = -Infinity;
     for (let cell = 0; cell < COLS * ROWS; cell++) {
       const col = cell % COLS;
       const row = Math.floor(cell / COLS);
-      if (isRoad[cell] || towerAt(s, col, row)) continue;
+      if (isRoad[cell] || towerAt(s, col, row) || !mayBuild(s, seat, cell)) continue;
       let score = 0;
       for (const r of roads) if (hexDistance(cell, r) <= range) score += 4 + 6 * traffic[r]!;
       // Spread out: a spot already watched by its own kind is worth less.
@@ -1438,21 +2124,21 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
     }
     if (best >= 0) return act("build", best % COLS, Math.floor(best / COLS), kind);
   }
-  if (wantUpgrades || s.bank >= 400) {
-    const can = (mine.length ? mine : s.towers).filter((t) => t.level < 3 && s.bank >= TOWERS[t.kind].levels[t.level]!.cost + reserve);
-    const pick = can.sort((a, b) => TOWERS[a.kind].levels[a.level]!.cost - TOWERS[b.kind].levels[b.level]!.cost || a.id - b.id)[0];
+  if (wantUpgrades || gold >= 400) {
+    const can = (mine.length || rivals(s) ? mine : s.towers).filter((t) => t.level < 3 && TOWERS[t.kind].levels[0].dmg > 0 && gold >= costOf(s, t.kind, t.level + 1) + reserve);
+    const pick = can.sort((a, b) => costOf(s, a.kind, a.level + 1) - costOf(s, b.kind, b.level + 1) || a.id - b.id)[0];
     if (pick) return act("upgrade", pick.col, pick.row);
-    if (wantUpgrades && s.towers.length < BULWARK_BOT_MAX_TOWERS && s.bank >= TOWERS[kind].levels[0].cost + 200) {
+    if (wantUpgrades && s.towers.length < BULWARK_BOT_MAX_TOWERS && gold >= costOf(s, kind, 1) + 200) {
       // Everything it can afford to improve is improved: back to building.
       for (let cell = 0; cell < COLS * ROWS; cell++) {
         const col = cell % COLS;
         const row = Math.floor(cell / COLS);
-        if (isRoad[cell] || towerAt(s, col, row)) continue;
+        if (isRoad[cell] || towerAt(s, col, row) || !mayBuild(s, seat, cell)) continue;
         if (around(cell).some((n) => isRoad[n])) return act("build", col, row, kind);
       }
     }
   }
-  if (s.next && !s.creeps.length && s.next.at - s.tick > 90 && skill >= 0.5 && s.towers.length >= 2 && seat === 0) return act("send");
+  if (s.next && !s.creeps.length && s.next.at - s.tick > 90 && skill >= 0.5 && s.towers.length >= 2 && seat === first) return act("send");
   return held;
 }
 
@@ -1486,7 +2172,29 @@ function normalize(rules: unknown): BulwarkRules {
     toughness: number(given.toughness, preset.toughness, 50, 200),
     interest: typeof given.interest === "boolean" ? given.interest : preset.interest,
     mode: BULWARK_MODES.includes(given.mode as BulwarkMode) ? (given.mode as BulwarkMode) : preset.mode,
+    ascension: number(given.ascension, preset.ascension ?? 0, 0, BULWARK_ASCENSION.length - 1),
+    crew: BULWARK_CREWS.includes(given.crew as BulwarkCrew) ? (given.crew as BulwarkCrew) : (preset.crew ?? "together"),
+    ...(isBulwarkDay(given.day) ? { day: given.day } : {}),
   };
+}
+
+/**
+ * Shared roads: whose side each hex is on. The top half (above the middle row) belongs to the way in
+ * whose road comes nearest it (hexes, then the lower way in); the bottom half is everyone's (-1).
+ */
+function zonesOf(s: BulwarkState): number[] {
+  const half = Math.floor(ROWS / 2);
+  const roadOf = s.entries.map((_, i) => s.paths[i]!.filter((c) => Math.floor(c / COLS) < half));
+  return Array.from({ length: COLS * ROWS }, (_, cell) => {
+    if (Math.floor(cell / COLS) >= half) return -1;
+    let best = -1;
+    let bestD = FAR;
+    roadOf.forEach((cells, i) => {
+      const d = Math.min(...cells.map((c) => hexDistance(c, cell)));
+      if (d < bestD) (best = i), (bestD = d);
+    });
+    return best;
+  });
 }
 
 /** A game of Tower of Ryan: on hexes (Classic, Siege), or the Original on squares. */
@@ -1510,7 +2218,9 @@ export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = 
   teams: false,
   presets: BULWARK_PRESETS,
   fields: [
-    { key: "mode", label: "Mode", hint: "Classic: hexes, roads from two or three ways in, towers beside them. Siege: build on the road too, but brutes and bosses smash towers and grunts lay new road. Original: the first Tower of Ryan, squares and one road", kind: "choice", options: [["classic", "Classic"], ["siege", "Siege"], ["original", "Original"]] },
+    { key: "mode", label: "Mode", hint: "Classic: hexes, roads from two or three ways in, towers beside them. Siege: build on the road too, but brutes and bosses smash towers and grunts lay new road. Wild: Siege and then some: new creeps, bait and walls, Ryan himself, combos, weather, mutators and a nemesis. Original: the first Tower of Ryan, squares and one road", kind: "choice", options: [["classic", "Classic"], ["siege", "Siege"], ["wild", "Wild"], ["original", "Original"]] },
+    { key: "crew", label: "Playing together", hint: "Together: one bank, one gate. Shared roads: each looks after a way in. Rivals: your own gold, lives and waves, and raids on each other. Traitor: one of you (three or more) is secretly on the waves' side", kind: "choice", options: [["together", "Together"], ["lanes", "Shared roads"], ["rivals", "Rivals"], ["traitor", "Traitor"]] },
+    { key: "ascension", label: "Ascension", hint: "Levels of handicap, each on top of those below. Reach wave 30 to clear one", kind: "choice", options: BULWARK_ASCENSION.map((_, i) => [i, i === 0 ? "None" : String(i)] as [number, string]) },
     { key: "lives", label: "Lives", hint: "How many may get through the gate", kind: "number", min: 1, max: 50 },
     { key: "gold", label: "Starting gold", kind: "choice", options: [[200, "200"], [220, "220"], [260, "260"], [300, "300"], [400, "400"]] },
     { key: "toughness", label: "Waves", kind: "choice", options: [[80, "Softer"], [100, "Normal"], [125, "Tougher"], [150, "Brutal"]] },
@@ -1522,7 +2232,9 @@ export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = 
     if (!Number.isInteger(rules.lives) || rules.lives < 1 || rules.lives > 50) problems.push("Lives must be between 1 and 50.");
     if (!Number.isInteger(rules.gold) || rules.gold < 100 || rules.gold > 1000) problems.push("Starting gold must be between 100 and 1,000.");
     if (!Number.isInteger(rules.toughness) || rules.toughness < 50 || rules.toughness > 200) problems.push("Toughness must be between 50% and 200%.");
-    if (!BULWARK_MODES.includes(rules.mode)) problems.push("The mode must be Classic, Siege or Original.");
+    if (!BULWARK_MODES.includes(rules.mode)) problems.push("The mode must be Classic, Siege, Wild or Original.");
+    if (!Number.isInteger(rules.ascension) || rules.ascension < 0 || rules.ascension >= BULWARK_ASCENSION.length) problems.push(`Ascension must be between 0 and ${BULWARK_ASCENSION.length - 1}.`);
+    if (!BULWARK_CREWS.includes(rules.crew)) problems.push("Playing together must be Together, Shared roads, Rivals or Traitor.");
     return problems;
   },
   describe(rules) {
@@ -1535,29 +2247,47 @@ export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = 
       "Every wave you hold pays gold, more each time. Every tower can be upgraded twice, and sold for 70% of what went into it.",
       "The field is hexes, and every tower's reach is counted in them. Waves come in by every way in, round and round.",
       "Every tenth wave is a boss. Flyers ignore the roads, and mortars cannot hit them.",
-      ...(rules.mode === "siege"
+      ...(rules.mode === "siege" || rules.mode === "wild"
         ? [
-            "Siege: towers may go on the road too, so long as every way in keeps a way to the gate.",
+            `${rules.mode === "wild" ? "Wild is Siege and more. " : "Siege: "}Towers may go on the road too, so long as every way in keeps a way to the gate.`,
             "Brutes and bosses smash towers they pass, and go straight through one in their way when that is quicker than going round. A tower knocked down is gone, with nothing back.",
-            "Grunts lay new road where it gives them a shorter way down, a hex at a time. Anything can walk it, and you can build on it.",
+            "Grunts lay new road where it gives them a cheaper way down, a hex at a time. Anything can walk it, and you can build on it.",
           ]
         : []),
+      ...(rules.mode === "wild"
+        ? [
+            "New creeps: saboteurs tunnel under where towers reach, healers patch up what is near them, bridgers lay planks of road fast, gremlins steal gold from your richest tower, and splitters burst in two.",
+            "Bait lures smashers and gremlins; walls are cheap and block a hex. Towers beside each other work together: frost and tesla shatter, a mortar spotted by a sniper reaches further, and a pack of darts shoots faster.",
+            "Ryan himself walks the walls: send him where it's worst. He grumbles.",
+            "Some waves bring weather: an earthquake, fog, a gold rush, or Ryan's mum. After every boss, pick one of three mutators. Whatever gets through comes back next wave with a name, and a hat.",
+          ]
+        : []),
+      ...(rules.ascension > 0 ? [`Ascension ${rules.ascension}: ${BULWARK_ASCENSION.slice(1, rules.ascension + 1).join(" ")}`] : []),
+      ...(rules.crew === "lanes" ? ["Shared roads: each of you looks after a way in, and builds only on your side of the top half. The bottom half, where the roads join, is everyone's."] : []),
+      ...(rules.crew === "rivals" ? ["Rivals: everyone has their own gold, lives and copy of every wave, at their own way in. Raids send runners down someone else's. The last with lives left wins."] : []),
+      ...(rules.crew === "traitor" ? ["Traitor: with three or more, one of you is secretly on the waves' side. Their towers miss half their shots, and they can spend the gold on runners at the gate."] : []),
+      ...(rules.day ? [`The daily run for ${rules.day}: the same field and waves for everyone who plays it today.`] : []),
     ];
   },
   controls: [
     "Pick a tower from the shop, then tap or click a hex beside a road to build it there.",
     "Tap a tower to see its reach, upgrade it or sell it.",
-    "Keys 1 to 5 pick a tower, U upgrades, S sells, Space sends the next wave early.",
+    "Keys 1 to 5 (to 8 in Wild) pick a tower or Ryan, U upgrades, S sells, Space sends the next wave early.",
     "The roads are different every game: two or three ways in, joining on the way down to one gate. Flyers go straight from over their way in to the gate.",
   ],
   rate: RATE,
   newGame(rules, seats, seed): AnyBulwarkState {
     if (rules.mode === "original") return originalBulwark.newGame(rules, seats, seed);
     const count = clamp(Math.trunc(seats) || 1, 1, 4);
+    const lvl = rules.ascension ?? 0;
+    // Ascension: less gold (2), fewer lives (4), one life (10).
+    const gold = lvl >= 2 ? Math.round((rules.gold * 85) / 100) : rules.gold;
+    const lives = lvl >= 10 ? 1 : lvl >= 4 ? Math.max(1, Math.round((rules.lives * 75) / 100)) : rules.lives;
     const s: BulwarkState = {
       rules,
       seats: count,
-      rng: seed >>> 0,
+      // The daily run is the day's, whatever seed it is given.
+      rng: (rules.day && isBulwarkDay(rules.day) ? bulwarkDailySeed(rules.day) : seed) >>> 0,
       tick: 0,
       phase: "play",
       road: [],
@@ -1570,8 +2300,8 @@ export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = 
       wave: 0,
       queue: [],
       next: null,
-      bank: rules.gold,
-      lives: rules.lives,
+      bank: gold,
+      lives,
       towers: [],
       creeps: [],
       nextId: 1,
@@ -1581,17 +2311,38 @@ export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = 
       kills: 0,
       banner: null,
       events: [],
+      mutators: [],
+      offer: null,
+      weather: null,
+      nemesis: null,
+      hero: null,
+      banks: [],
+      livesBy: [],
+      zones: [],
+      traitor: -1,
+      cleared: false,
     };
     const roads = layRoads(nextRandom(s));
     s.road = roads.cells;
     s.entries = roads.entries;
     s.exit = roads.exit;
     s.paths = roads.paths;
+    if (rivals(s)) {
+      s.banks = Array.from({ length: count }, () => gold);
+      s.livesBy = Array.from({ length: count }, () => lives);
+    }
+    if (lanes(s)) s.zones = zonesOf(s);
+    if (rules.crew === "traitor" && count >= 3) s.traitor = Math.floor(nextRandom(s)() * count);
+    if (rules.mode === "wild") {
+      const [gx, gy] = cellCentre(s.exit);
+      s.hero = { x: gx, y: gy - ROW_STEP, tx: gx, ty: gy - ROW_STEP, cool: 0, seat: 0, grumble: RATE * 30 };
+    }
     return s;
   },
   idle: IDLE,
   input: anyInput,
-  step: (s, inputs) => (isOriginal(s) ? originalBulwark.step(s, inputs) : step(s, inputs)),
+  // The Original takes its own commands: a new one (hero, pick, raid) is nothing to it.
+  step: (s, inputs) => (isOriginal(s) ? originalBulwark.step(s, inputs as never) : step(s, inputs)),
   view: (s) => (isOriginal(s) ? originalBulwark.view(s) : view(s)),
   bot: (s, seat, style, rand) => (isOriginal(s) ? originalBulwark.bot!(s, seat, style, rand) : bot(s, seat, style, rand)),
   summary: (s) => (isOriginal(s) ? originalBulwark.summary(s) : summary(s)),

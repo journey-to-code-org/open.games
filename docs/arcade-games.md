@@ -107,7 +107,7 @@ The second, `bulwark` in code (its first name, kept the same way): a tower defen
 
 **The Original (0.1.49).** `mode: "original"` plays the game as it was before Siege and hexes (0.1.47): a grid of 12 by 16 squares, one road, walkers a distance along it, reach in field units. It is that version's own code, kept in `bulwark-original.ts` and handed the game by `bulwark.ts`, so it plays exactly as it did then; games recorded on 0.1.47 play out the same, tick for tick (tested). Its view has no `shape` (squares), as it always had.
 
-Its input is a command, not a held control: `{ n, cmd, col, row, kind }`, where `cmd` is `build`, `upgrade`, `sell`, `send` or `none`. **A command is carried out on the tick its `n` is first seen, and not again**, so an input can be held, logged and replayed like any other without building anything twice. Give each command a new `n` (one more than the last will do). This is the pattern for any arcade game whose seats give orders instead of steering.
+Its input is a command, not a held control: `{ n, cmd, col, row, kind }`, where `cmd` is `build`, `upgrade`, `sell`, `send` or `none`, and in Wild and the crews also `hero` (Ryan walks to `col`, `row`; `build` with `kind: "ryan"` is the same), `pick` (mutator number `col`) and `raid` (runners at seat `col`). **A command is carried out on the tick its `n` is first seen, and not again**, so an input can be held, logged and replayed like any other without building anything twice. Give each command a new `n` (one more than the last will do). This is the pattern for any arcade game whose seats give orders instead of steering.
 
 **The hexes and the roads (0.1.49).** The field is `BULWARK_HEX`: pointy-topped hexes in 17 rows of 11, every odd row set half a hex right ("odd-r" offset), a cell still numbered `row × 11 + col` and still named by `col` and `row` in commands. The middle of a cell is at `x = 270 + 520 × col (+ 260 on an odd row)`, `y = 400 + 450 × row`, all whole numbers. `hexDistance` counts steps between cells (through axial co-ordinates `q = col − (row − (row & 1)) / 2`, `r = row`), `hexNeighbours` gives the six around a cell, and `hexAt` the cell a point is in.
 
@@ -124,6 +124,38 @@ Its input is a command, not a held control: `{ n, cmd, col, row, kind }`, where 
 - **Road-layers** (`roadworks` in `BULWARK_CREEPS`: grunts) plan their way to the gate by A\*, priced in ticks: the walk, `BULWARK_ROAD_TICKS` for each hex they lay (counted at 1 in `BULWARK_ROAD_SHARE`, as the wave behind walks it too), and the hurt towers would do where they reach (`BULWARK_ROAD_DREAD` ticks a point). They lay up to `BULWARK_ROAD_REACH` hexes of bare ground when that comes cheaper than the road as it is, and otherwise take the cheapest way along the road. They plan again when the ground changes, and never start back the way they came. Road is laid a hex at a time (a `roadworks` event to begin and `laid` for each hex), one crew at a time across the field. Laid road is road for everyone, is shown in the view (`build.laid`, with the next hex to be laid in `build.works`), and can be built on like any other. A tower put where road is being laid stops it.
 
 A Siege game's `closed` is empty: any hex may be tried, and the game says why not.
+
+**Wild (0.1.51).** `mode: "wild"` is Siege and more (its data that is only words and numbers is in `bulwark-wild.ts`):
+
+- **Creeps** (`wild: true` in `BULWARK_CREEPS`, never in another mode):
+  - Saboteurs dig in near where a tower reaches and go three hexes underground, out of reach of everything (`under`, drawn as a `ghost` with `mark: "under"`; `burrow` and `surface` events), coming up never on a tower.
+  - Healers give everything on their hex and the six around it a twentieth of what it can take, every second (`heal`).
+  - Bridgers lay road like grunts, but in planks of two hexes, three times as fast, as a crew of their own.
+  - Gremlins go for the richest tower (bait counts 400 richer), steal from beside it every second, five times or until the gold runs out (`steal`), then run for the gate. Killing one pays back what it carried (`pouch`).
+  - Splitters burst into two splitlings with 35% of what they could take (`split`).
+- **Towers.** Bait (`range` 0) draws smashers within its lure (`extra`: 3 to 5 hexes) to stand beside it and smash it first, and looks richest to gremlins. A wall is cheap and only blocks a hex. Neither shoots.
+- **Combos**, between towers on hexes side by side (`built[].combo`, `mark: "combo"` on the thing):
+  - Shatter: a tesla beside a frost does double to what is slowed.
+  - Spotter: a mortar beside a sniper reaches a hex further.
+  - Pack: a dart with two darts beside it reloads in three quarters of the time.
+- **Ryan** (`hero:ryan` among the things, and `ryan` in the shop at no cost): sent anywhere with `hero`. He walks over anything, hits everything on his hex and the six around it (not flyers, nor what is underground) every 50 ticks (`slam`), and grumbles (`grumble`, with the words in `text`).
+- **Weather**, picked with a wave from the third on, never a boss's, three times in ten (`build.next.weather` before, `build.weather` during, an event of its own name when it starts):
+  - earthquake: towers lose a fifth of what they can take, and up to two hexes of road crack open where they make a short cut;
+  - fog: a hex off every tower's reach;
+  - gold rush: twice as thick, half again as fast, three times the gold;
+  - Ryan's mum: a few very slow, very tough mums who cost no lives through the gate, only 200 points a wave off everyone.
+- **Mutators**: after every boss wave is held, three of `BULWARK_MUTATORS` are on offer (`build.offer`, an `offer` event). `pick` takes one; if none is picked by the next boss, the first is taken. What is in force is in `build.mutators`.
+- **The nemesis**: the first creep through the gate (not a boss, splitling or mum) comes back at the head of the next wave with a name (`label` on the thing, `mark: "nemesis"`, and the `boss` bar when no boss is on), more in it and more bounty for every time it got through (`level`). Killed, it is gone (`nemesis-down`).
+
+**Ascension** (`ascension`, 0 to 10, any mode but the Original): levels of handicap, each on top of those below (`BULWARK_ASCENSION`). Reaching wave 30 sets `cleared` and says so (`cleared`, with the level in `amount`); the screen keeps the highest cleared.
+
+**The daily run**: rules with a `day` ("2026-12-06") play that day's field and waves whatever seed they are given (`bulwarkDailySeed`); `bulwarkDaily(day)` gives the day's rules. A leaderboard keyed by rules then ranks everybody's runs of that day together.
+
+**Playing together** (`crew`, with two seats or more):
+
+- `lanes`, shared roads: each seat looks after way in `seat % entries`, and builds only on its side of the top half (`build.zones`, `build.lanes`); the bottom half is everyone's.
+- `rivals`: own gold and lives (`build.banks`, `build.livesBy`, and each pilot's), and a copy of every wave at each seat's own way in (creeps carry their `seat`). `raid` spends `build.raid` gold on six runners down another seat's way in. A seat with no lives left is out, its towers gone; the last standing gets 5,000 and the game ends.
+- `traitor`, with three or more: one seat (from the seed) is secretly on the waves' side. Its towers miss half their shots, and it alone can `raid`, with the shared gold, runners at the gate. `build.secrets` has words for each seat's eyes; the screen shows each seat only its own, but anyone holding the state can read them. When the gate falls, the banner names the traitor and the traitor's score gets 10,000.
 
 A game that builds on a grid adds `build` to its view (an `ArcadeBuild`): the grid (square unless `shape` says `"hex"`, with `hex` saying where the middles are), the `road` as points, the cells that are `closed`, the `bank` and `lives`, the `shop`, what is `built` (with each one's upgrade cost and sale value), and the wave that is `next` (when it comes, what sending it now pays, and what is in it). Shots are events with a `to`: where they went.
 

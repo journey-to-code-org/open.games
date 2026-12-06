@@ -3,6 +3,84 @@
 The calls made where a request left room, and why, newest first. The screens and sounds are in
 open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
+## Wild, ascension, the daily run, and playing together (0.1.51, branch `feat/bulwark-wild`)
+
+Asked for: every idea from the list, in one pass. Saboteurs, healers, bridgers, gremlins, splitters; bait, walls, combos and Ryan; earthquake, fog, gold rush and Ryan's mum; mutators drafted after bosses; a nemesis; a daily seed with a shared leaderboard; ascension; sending creeps; shared-roads co-op; and a traitor.
+
+### Where it all goes
+
+- **Call: a new mode, Wild**, and not changes to Classic or Siege. Wild is Siege's rules plus everything new. Classic, Siege and the Original play exactly as they did: their recorded games replay tick for tick (the existing fixtures pass unchanged), and a test plays both with two seats and finds none of it. Nothing new draws a random number in a mode it isn't in, so their seeds deal the same games.
+- **Ascension, the daily run and the ways of playing together are rules of their own** (`ascension`, `day`, `crew`) and work in Classic and Siege as well as Wild. At their defaults (0, no day, together) nothing changes. Rules saved before them read as those defaults.
+- **New presets:** Wild; Shared roads, Rivals and Traitor (all three in Wild); and the daily run, which is made per day by `bulwarkDaily(day)` rather than listed.
+
+### Creeps
+
+- **Saboteur ("tunnels under a tower").** At the middle of a hex where any tower that shoots reaches (or would one hex further), it digs in and goes three hexes underground, following the road as laid, towers or no towers. It can't be hit, slowed or chained to while under. It comes up never on a tower (one hex more if it would), and can't dig again for four hexes. Call: underground means along the road, not across country, so it can't come up somewhere walkers can't reach.
+- **Healer.** Every second, a twentieth of what it can take to everything on its hex and the six around it (flyers too far up to reach).
+- **Bridger ("joins branches that never touched").** Built on the A\* road-layers: the same planner, but planks of at most two hexes, laid in 80 ticks rather than 240, and as a crew of its own (one bridger crew and one grunt crew at a time). Call: not limited to joining two different roads, because the planner already lays road only where it makes a cheaper way, and with roads that branch and merge that usually means a join.
+- **Gremlin ("steals from your richest tower").** Goes by road to the nearest hex beside the tower with the most gold in it (bait counts 400 more). From there it takes `4 + wave` gold a second, five times or until there is none, then runs for the gate. Kill it and its pouch comes back with the bounty; let it through and the gold is gone. In Rivals it steals from the tower's owner.
+- **Splitter.** Dies into two splitlings, each with 35% of what the splitter could take, fast, and worth little. A mortar shell that kills a crowd of splitters leaves twice the crowd ("the trap").
+- **Call: they come in from the waves they are named for** (saboteurs from 6, healers 8, bridgers 9, gremlins 5, splitters 4) as a wave's main or side kind, like everything else.
+
+### Towers, combos and Ryan
+
+- **Bait.** 35 gold, lots of hit points, no attack. A smasher whose hex is within its lure (3, 4 or 5 hexes by level) walks to it, stands beside it and smashes it before anything else. Call: it lures smashers and gremlins, not road-layers. Road-layers don't smash, and luring them would only make roadworks wander.
+- **Wall.** 15 gold, no attack: a cheap blocker for mazes. The rule that no build may close a way in already stops a wall from sealing one.
+- **Combos**, from towers on hexes side by side:
+  - Shatter (tesla + frost: the tesla does double to anything slowed);
+  - Spotter (mortar + sniper: the mortar reaches a hex further);
+  - Pack (a dart with two darts beside it reloads in ¾ the time).
+
+  Call: a third combo, Pack, because two felt thin and darts are what people build most. Both towers of a pair show the combo's name, but only one of them gets better.
+- **Ryan.** One per game, from the start, free. Picked in the shop like a tower, or with the `hero` command, he walks straight to any hex, over anything, at 9 units a tick (slower than nearly everything). Every 50 ticks he hits everything on his hex and the six around it for `30 + 8 × wave`, armour counting, but not flyers or anything underground. He can't be hurt. One time in three when he's sent somewhere, and every 15 seconds anyway, he grumbles. Call: his kills count for whoever sent him last.
+
+### Weather, mutators and the nemesis
+
+- **Weather** comes with a wave, decided when its clock starts so it shows in the preview. It never comes before wave 3 or with a boss, and is 30% likely otherwise.
+  - **Earthquake:** every tower loses a fifth of what it can take (never down to nothing). Up to two bare hexes crack open into road, each between two road hexes at least four apart along the road, so the ground shifts and every way is worked out again. Call: cracks rather than moving a whole stretch of road. Moving road under towers and walkers could strand them; a crack can only add a way.
+  - **Fog:** a hex off every shooting tower's reach, never below one, for the wave.
+  - **Gold rush:** the wave twice as thick (its gaps halved), half again as fast, and three times the bounty. Call: half again as fast, not twice. Twice as fast as well as twice as thick ended games on the spot.
+  - **Ryan's mum:** the wave is a few mums (2 + wave ÷ 6): speed 5, six times a grunt's toughness and more. Through the gate she costs no lives, but 200 points a wave off every seat. She never becomes the nemesis.
+- **Mutators.** When a boss wave is held, three of the eight not yet taken are offered (`build.offer`). Anyone can pick, and the first pick counts. If the next boss is held with the offer still open, the first is taken. Call: the clock doesn't stop for the pick; nothing in this game waits for a player, and the offer stays open for ten waves. Changes to what towers can take (Glass cannons, Thick walls) apply to towers already standing, in proportion.
+- **Nemesis.** The first creep through the gate in Wild (not a boss, a splitling or mum) is remembered, with a name from a list. It leads the next wave with `(2 + rank)` times the health and `(5 + rank)` times the bounty, its name over it, the boss bar when no boss is on, and a hat for every time it has got through. Through again, it gains a rank; killed, it's gone, and the next leak makes a new one. Call: one nemesis at a time.
+
+### Ascension and the daily run
+
+- **Ascension** 0–10, each level on top of those below:
+  1. tougher waves (a tenth a level);
+  2. 15% less gold;
+  3. 9-second breathers;
+  4. a quarter fewer lives;
+  5. more weather (45%);
+  6. no interest;
+  7. an extra boss on boss waves;
+  8. towers 10% dearer;
+  9. creeps 10% faster;
+  10. one life.
+
+  Wave 30 clears a level (`cleared`, and an event).
+- **Call: "each win unlocks" is kept by the screen, not the game.** The game can't know who played what before. The rules accept any level; the parlor remembers the highest level each person cleared and offers the next.
+- **The daily run** is Wild with `day: "YYYY-MM-DD"`. The seed comes from the day (FNV-1a of the date's characters), not from what the table passes in, so everyone gets the same field and waves. The parlor's house leaderboards already rank runs by rules, and the rules include the day, so each day's runs are ranked together. Runs are verified by replay as ever. Call: the day is whatever the player's own calendar says. Two people either side of midnight can be playing different days.
+
+### Playing together
+
+- **The existing game had no rivals at all**: one bank, one set of lives, one gate shared by everyone, and "send" meant sending the next wave early. Sending creeps at a rival therefore needed rivals first, so `crew: "rivals"` exists: own gold, own lives, and each wave copied for every seat still in, coming down that seat's own way in (`seat % entries`). The roads still merge, so your towers lower down kill everyone's creeps, and the bounty goes to whoever shot. A `raid` spends `60 + 6 × wave` on six runners down someone else's way in. Out of lives, a seat is out and its towers crumble. The last one standing gets 5,000 and the game ends.
+- **Shared roads** (`crew: "lanes"`): one bank and lives as ever, but each seat looks after a way in (`seat % entries`) and can build only on its side of the top half (the hexes nearest that way in's road above the middle row). The bottom half, where the roads meet, is everyone's. Call: with more seats than ways in, seats share a side.
+- **Traitor** (`crew: "traitor"`, three or more seats): one seat, picked from the seed, is the traitor. Half its towers' shots do nothing (they still fire, so it looks like bad luck). It alone can `raid`, spending the shared gold on runners at the gate, and everyone is told only that "somebody" did. When the gate falls the banner names the traitor and gives it 10,000 points, so it tops the table. **Call, and a limit: the secret is kept by the screen, not the state.** An arcade view goes to every seat alike, and the parlor sends pages the whole state, so `build.secrets` carries every seat's words and the screen shows each seat only its own. Anyone reading the state can find out. Fine among friends; not a real secret.
+- **The computer player** takes part in all of it:
+  - it picks mutators by a fixed taste;
+  - it sends Ryan to whatever is furthest along on foot;
+  - it keeps to its own side in shared roads and spends its own gold in Rivals;
+  - it raids the rival with most lives when it has gold to spare, and raids the gate now and then when it is the traitor.
+
+  Call: it never builds bait or walls.
+
+### What it costs, and what was checked
+
+- **Cost:** about 20 µs a tick for Wild, 18 µs for the traitor, 41 µs for shared roads with two seats, and 107 µs for three-seat Rivals (three copies of every wave).
+- **Smoke run:** the computer player through Wild, shared roads, rivals, traitor and Wild at ascension 6, 6 seeds each and up to 25 minutes of game, with every number in the state checked whole all the way. It reached waves 8–54.
+- **Tests (`bulwark-wild.test.ts`, 29):** each creep, tower, combo, Ryan, each weather, the mutators, the nemesis, ascension, the daily run, and the three crews, on fields held quiet. Plus whole games of Wild, shared roads, Rivals and the traitor, played back from their commands to the same state with verified scores, and Classic and Siege played with none of it.
+
 ## Road-layers that plan by A* (0.1.50, branch `feat/bulwark-astar`)
 
 Asked for: the road-laying enemies weren't bright, and should find the best way by A*.
