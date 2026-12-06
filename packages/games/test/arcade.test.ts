@@ -119,7 +119,10 @@ describe.each(ARCADE_GAMES.map((g) => [g.name, g] as const))("%s", (_name, game)
     const score = game.summary(state).score;
     expect(verifyScore(game, game.presets[0], seats, 21, log, score)).toBe(true);
     expect(verifyScore(game, game.presets[0], seats, 21, log, score + 10)).toBe(false);
-    expect(verifyScore(game, game.presets[0], seats, 22, log, score)).toBe(false);
+    // (Another seed's game, which this log doesn't earn that score in. Which seed matters: a log can
+    // earn the very same total on another seed by chance, and does for some games on 22 to 25, so
+    // this is one where none of them do. A tie there would be a real tie, not a fault.)
+    expect(verifyScore(game, game.presets[0], seats, 26, log, score)).toBe(false);
     expect(verifyScore(game, game.presets[0], seats, 21, { changes: [], ticks: -1 }, 0)).toBe(false);
     expect(verifyScore(game, game.presets[0], seats, 21, { changes: [], ticks: 1e12 }, 0)).toBe(false);
   });

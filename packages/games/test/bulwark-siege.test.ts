@@ -283,12 +283,14 @@ describe("Tower of Ryan: Siege on hexes", () => {
       const brute = walker(s, "brute", before);
       const runner = walker(s, "runner", before);
       const went = new Map<number, Set<number>>([[brute.id, new Set()], [runner.id, new Set()]]);
+      let runnerThroughStanding = false;
       for (let t = 0; t < 1500; t++) {
         bulwark.step(s, []);
         for (const k of s.creeps) went.get(k.id)?.add(hexUnder(k));
+        if (s.towers.length && s.creeps.some((k) => k.id === runner.id && hexUnder(k) === c)) runnerThroughStanding = true;
       }
-      // The runner always goes round.
-      expect(went.get(runner.id)!.has(c)).toBe(false);
+      // The runner never goes through the tower while it stands (once a brute has knocked it down, the way is open).
+      expect(runnerThroughStanding).toBe(false);
       expect(lane.some((g) => went.get(runner.id)!.has(g))).toBe(true);
       // The brute goes through when the tower is next to nothing, and round when it would take an age.
       expect(went.get(brute.id)!.has(c)).toBe(weak);

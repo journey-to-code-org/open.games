@@ -388,15 +388,29 @@ export function hexAt(x: number, y: number): number {
 //
 // Two or three ways in along the top, one gate at the bottom. Each way in has its own band of
 // columns across the top half of the field (bands a column apart, so roads in neighbouring bands
-// never touch), and its road winds down inside it: down a little, across the band, down two to
-// four rows, back across. Below the merging row the first road winds across the whole width to
-// the gate, and each other road winds on until it comes up against a road already there and joins
-// it: a junction. Where a road goes straight down four rows from an even row with a column of room
-// either side, it may split round a single hex and meet itself again: two lanes of the same length.
-// Runs across are never on neighbouring rows, so there is ground to build on between them.
+// never touch), and its road winds down inside it the hex way: legs down-left or down-right on the
+// slant, short steps across, every leg turning 60° or 120° from the last. Below the merging row
+// the first road winds the same way across the whole width and on the slant to the gate, and each
+// other road winds on until it comes up against a road already there and joins it: a junction.
+// Now and then, from an even row with a column of room either side, a road splits round a single
+// hex and meets itself again four rows down: two lanes of the same length. A road never touches
+// itself but where it steps from, so there is always ground to build on between its turns.
 
 /** Straight down a row: with odd rows set right, the same column is always a neighbour below. */
 const below = (cell: number) => cell + COLS;
+/** The four ways a road may go: across either way, or down on either slant (never up). */
+type Dir = "E" | "W" | "DL" | "DR";
+const DIRS: Dir[] = ["DL", "DR", "E", "W"];
+/** Across the way it just came would be going back: the only turn a road may not make. */
+const REVERSE: Partial<Record<Dir, Dir>> = { E: "W", W: "E" };
+/** One hex on from `cell` in direction `d`, or -1 off the field. */
+function hexStep(cell: number, d: Dir): number {
+  const col = cell % COLS;
+  const row = Math.floor(cell / COLS);
+  const odd = row & 1;
+  const [c, r] = d === "E" ? [col + 1, row] : d === "W" ? [col - 1, row] : d === "DL" ? [odd ? col : col - 1, row + 1] : [odd ? col + 1 : col, row + 1];
+  return c >= 0 && c < COLS && r < ROWS ? r * COLS + c : -1;
+}
 
 interface Roads {
   /** Every road cell, in the order laid, no cell twice. */
@@ -473,6 +487,8 @@ function layRoads(rand: () => number): Roads {
       const all = [...leftLane, ...rightLane, meet, c(col, row + 2)];
       // Only on bare ground, and not beside another road (it would join it instead).
       if (all.some((cell) => road.has(cell) || around(cell).some((n) => road.has(n) && !mine.has(n)))) return false;
+      // Nor beside this road's own hexes, but where it leaves from.
+      if (all.some((cell) => around(cell).some((n) => n !== at && mine.has(n)))) return false;
       const lane: number[] = [at];
       for (const cell of rightLane) {
         lane.push(cell);
@@ -491,36 +507,62 @@ function layRoads(rand: () => number): Roads {
       lay(path, at);
       return true;
     };
-    /** Wind down between columns low and high until row `until`: down, across, down, back. */
-    const wind = (low: number, high: number, until: number, drop: [number, number]) => {
-      let toLow = colOf() - low > high - colOf();
-      let turn = rowOf() + pick(1, 2);
-      for (let guard = 0; guard < 200 && !done; guard++) {
-        const goal = Math.min(turn, until);
-        while (!done && rowOf() < goal) {
-          if (goal - rowOf() >= 4 && rand() < 0.5 && split(low, high)) continue;
-          stepTo(below(at));
+    /**
+     * May this road take `cell` next: on the field, in columns low to high, and touching none of
+     * itself but the hex it steps from and the one before that (three hexes meet at every corner,
+     * so any turn touches the hex before it; anything further back would be a short cut).
+     */
+    const free = (cell: number, low: number, high: number) => {
+      const before = path.length >= 2 ? path[path.length - 2]! : -1;
+      return cell >= 0 && cell % COLS >= low && cell % COLS <= high && !mine.has(cell) && around(cell).every((n) => n === at || n === before || !mine.has(n));
+    };
+    /**
+     * Wind down between columns low and high to row `until`, the hex way: sweeping towards one
+     * side on the slant (legs of two or three hexes) and across that way (two to four), every leg
+     * turning 60° or 120° from the last, and back the other way on reaching the
+     * side: switchbacks. Sometimes a split round a hex.
+     */
+    const wind = (low: number, high: number, until: number, splits: number) => {
+      let last: Dir | null = null;
+      let right = colOf() - low < high - colOf();
+      for (let guard = 0; guard < 400 && !done && rowOf() < until; guard++) {
+        // At the side it was going to (or as near as it can get): turn back.
+        if (right ? colOf() >= high - (high - low > 3 ? 1 : 0) : colOf() <= low + (high - low > 3 ? 1 : 0)) right = !right;
+        if (until - rowOf() >= 4 && rand() < splits && split(low, high)) {
+          last = null;
+          continue;
         }
-        if (done || rowOf() >= until || turn + 2 > until) return;
-        const to = toLow ? pick(low, low + Math.min(1, high - low)) : pick(high - Math.min(1, high - low), high);
-        while (!done && colOf() !== to) stepTo(at + (to > colOf() ? 1 : -1));
-        toLow = !toLow;
-        turn += pick(drop[0], drop[1]);
+        const slant: Dir = right ? "DR" : "DL";
+        const across: Dir = right ? "E" : "W";
+        const weight = (d: Dir) => (d === slant ? 3 : d === across ? 4 : d === "DL" || d === "DR" ? 1 : 0);
+        const ways = DIRS.filter((d) => weight(d) > 0 && d !== last && !(last && REVERSE[last] === d) && free(hexStep(at, d), low, high));
+        if (!ways.length) {
+          // Boxed in: straight down (always new ground, never back up), and try the other way.
+          stepTo(below(at));
+          last = null;
+          right = !right;
+          continue;
+        }
+        let roll = rand() * ways.reduce((sum, d) => sum + weight(d), 0);
+        const d = ways.find((w) => (roll -= weight(w)) < 0) ?? ways[0]!;
+        const legs = d === "DL" || d === "DR" ? pick(2, 3) : pick(2, 4);
+        for (let k = 0; k < legs && !done; k++) {
+          const next = hexStep(at, d);
+          if (!free(next, low, high) || Math.floor(next / COLS) > until) break;
+          stepTo(next);
+        }
+        last = d;
       }
     };
-    // The top half, in its own band.
-    wind(lo, hi, merge, [2, 4]);
-    while (!done && rowOf() < merge) {
-      if (merge - rowOf() >= 4 && rand() < 0.5 && split(lo, hi)) continue;
-      stepTo(below(at));
-    }
-    // The bottom half, across the whole width.
-    if (!done) wind(0, COLS - 1, ROWS - 1, [3, 4]);
-    // The last stretch: straight down to the bottom row, then along it to the gate (another road
-    // has nearly always joined by now; if not, this takes it there too).
-    while (!done && rowOf() < ROWS - 1) {
-      if (ROWS - 1 - rowOf() >= 4 && rand() < 0.5 && split(0, COLS - 1)) continue;
-      stepTo(below(at));
+    // The top half, in its own band; the bottom half across the whole width.
+    wind(lo, hi, merge, 0.12);
+    if (!done) wind(0, COLS - 1, ROWS - 3, 0.12);
+    // The last stretch: on the slant towards the gate, then along the bottom row to it (another
+    // road has nearly always joined by now; if not, this takes it there too).
+    for (let guard = 0; guard < 40 && !done && rowOf() < ROWS - 1; guard++) {
+      const d: Dir = colOf() > gateCol ? "DL" : colOf() < gateCol ? "DR" : rand() < 0.5 ? "DL" : "DR";
+      const next = hexStep(at, d);
+      stepTo(next >= 0 && !mine.has(next) ? next : below(at));
     }
     while (!done && colOf() !== gateCol) stepTo(at + (gateCol > colOf() ? 1 : -1));
   });
@@ -1239,6 +1281,17 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
   const roads = [...s.road, ...s.laid];
   const isRoad = new Uint8Array(COLS * ROWS);
   for (const c of roads) isRoad[c] = 1;
+  // How many ways in send their waves over each road hex (by the way they walk): where roads have
+  // joined, every wave passes, so a tower there is worth more.
+  const traffic = new Uint8Array(COLS * ROWS);
+  const walkMap = waysOf(s).walk;
+  for (const e of s.entries) {
+    for (let at = e, guard = 0; at >= 0 && guard < COLS * ROWS; guard++) {
+      traffic[at] = traffic[at]! + 1;
+      if (at === s.exit) break;
+      at = around(at).find((n) => walkMap[n]! === walkMap[at]! - 1) ?? -1;
+    }
+  }
   const mine = s.towers.filter((t) => t.seat === seat);
   const kind = PLAN[s.towers.length % PLAN.length]!;
   // Siege: road being laid is a short cut past everything, so a dart goes where it is being laid.
@@ -1249,7 +1302,9 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
     }
   }
   const wantUpgrades = s.towers.length >= 5 + Math.floor(s.wave / 2) || s.towers.length >= BULWARK_BOT_UPGRADE_AT;
-  if (!wantUpgrades && s.bank >= TOWERS[kind].levels[0].cost) {
+  // Siege: a dart's worth kept back, for road being laid.
+  const reserve = siege(s) ? TOWERS.dart.levels[0].cost : 0;
+  if (!wantUpgrades && s.bank >= TOWERS[kind].levels[0].cost + reserve) {
     const range = TOWERS[kind].levels[0].range;
     let best = -1;
     let bestScore = -Infinity;
@@ -1258,7 +1313,7 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
       const row = Math.floor(cell / COLS);
       if (isRoad[cell] || towerAt(s, col, row)) continue;
       let score = 0;
-      for (const r of roads) if (hexDistance(cell, r) <= range) score += 10;
+      for (const r of roads) if (hexDistance(cell, r) <= range) score += 4 + 6 * traffic[r]!;
       // Spread out: a spot already watched by its own kind is worth less.
       for (const t of s.towers) if (hexDistance(cell, t.row * COLS + t.col) <= 3) score -= t.kind === kind ? 14 : 3;
       score += rand() * (1.2 - skill) * 30;
@@ -1270,7 +1325,7 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
     if (best >= 0) return act("build", best % COLS, Math.floor(best / COLS), kind);
   }
   if (wantUpgrades || s.bank >= 400) {
-    const can = (mine.length ? mine : s.towers).filter((t) => t.level < 3 && s.bank >= TOWERS[t.kind].levels[t.level]!.cost);
+    const can = (mine.length ? mine : s.towers).filter((t) => t.level < 3 && s.bank >= TOWERS[t.kind].levels[t.level]!.cost + reserve);
     const pick = can.sort((a, b) => TOWERS[a.kind].levels[a.level]!.cost - TOWERS[b.kind].levels[b.level]!.cost || a.id - b.id)[0];
     if (pick) return act("upgrade", pick.col, pick.row);
     if (wantUpgrades && s.towers.length < BULWARK_BOT_MAX_TOWERS && s.bank >= TOWERS[kind].levels[0].cost + 200) {

@@ -16,10 +16,20 @@ open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 ### Roads
 
 - **Two or three ways in** on the top row (even odds), one gate on the bottom row near the middle.
-- **Each way in has its own band of columns across the top half** (two: columns 0–4 and 6–10; three: 0–2, 4–6, 8–10). Its road winds down inside the band. Bands are a column apart, so roads in neighbouring bands never touch, and each way in is its own pathway for at least its first several hexes (tested).
-- **Below a merging row** (6–8, by seed) the first road winds across the whole width to the gate. Each other road winds on until it meets a road already laid: a junction.
-- **Branches**: a straight drop of four rows from an even row with room either side may split round one hex into two lanes of exactly four steps each, meeting again (about a fifth of maps have one). Equal lanes mean the strictly-nearer walking rule uses both.
-- Checked over 500 seeds: every way in reaches the gate, roads are unbroken hex to hex, no cell is laid twice, and 46–77 road hexes leave over 100 to build on.
+- **They wind the hex way.** A first version kept the square map's down-and-across roads, which on hexes came out as long straight runs. Now a road is made of legs in the four directions that never go back up:
+  - down-left and down-right on the slant, two or three hexes each;
+  - across, two to four hexes.
+  Every leg turns 60° or 120° from the last; never straight back. A road heads for one side, using the slant and across that way, and turns back on reaching it: switchbacks.
+- **A road never touches itself** except at a bend. Three hexes meet at every corner, so a turn always touches the hex before it; anything further back would be a short cut. That keeps ground to build on between its turns. Boxed in, it steps straight down, which is always new ground.
+- **Each way in has its own band of columns across the top half** (two: columns 0–4 and 6–10; three: 0–2, 4–6, 8–10). Bands are a column apart, so neighbouring roads never touch there, and each way in is its own pathway at the top (tested).
+- **Below a merging row** (6–8, by seed) the first road winds across the whole width and slants in to the gate. Each other road winds on until it meets a road already laid: a junction.
+- **Splits**: now and then (12% a leg, room allowing), from an even row with a column of room either side, a road splits round one hex into two lanes of exactly four steps and meets itself again. About a third of maps have one.
+- **Checked over 500 seeds**: every way in reaches the gate, roads are unbroken, no cell is laid twice, and there are always over 100 hexes to build on. The shortest way from a way in to the gate is 16–25 hexes (median 21).
+
+### The computer player
+
+- It weighs each road hex by **how many ways in send their waves over it**, so towers go where roads have joined and every wave passes. Before this, on maps with three long separate roads, it spread its first towers over roads only one way in used, and lost by wave 6 on one seed.
+- In Siege it keeps a **dart's worth of gold in reserve** for road being laid. Where two roads pass close, a grunt's shortcut on wave 1 could otherwise not be answered; on one seed that lost the game by wave 4.
 
 ### Movement, the same in both modes now
 
@@ -30,7 +40,7 @@ open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
 ### Combat in hexes
 
-- **Reach** is the hex distance from the tower's hex to the hex the creep is in. Ranges were converted from field units (old ÷ 520, rounded), then trimmed. Measuring to the creep's hex adds up to half a hex, and the first conversion made Classic far too easy: the computer player held past wave 50 on several seeds. Now: Dart 2/3/3, Mortar 3/3/4, Frost 2/2/3, Tesla 2/2/3, Sniper 6/6/7. Over 10 seeds the computer player reaches waves 13–35 in Classic (13–39 on squares) and 13–23 in Siege (13–24 before).
+- **Reach** is the hex distance from the tower's hex to the hex the creep is in. Ranges were converted from field units (old ÷ 520, rounded), then trimmed. Measuring to the creep's hex adds up to half a hex, and the first conversion made Classic far too easy: the computer player held past wave 50 on several seeds. Now: Dart 2/3/3, Mortar 3/3/4, Frost 2/2/3, Tesla 2/2/3, Sniper 6/6/7. With the winding roads and the computer player's changes, over 20 seeds it reaches waves 16–42 in Classic (13–39 on squares) and 12–22 in Siege (13–24 before).
 - **Mortar splash** (`extra`): everything within 1 hex of the hex the shell lands on.
 - **Tesla**: jumps to the nearest creep not yet struck within **2 hexes** (`TESLA_HOP`); fewest hexes first, then nearest, then lowest id.
 - **Frost**: everything in reach, by hex.
@@ -47,6 +57,7 @@ open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
 - **Every map is new**, Classic included: the same seed lays different roads. A saved run is never played back after it is scored (the parlor verifies a run once, when it is sent), so nothing stored breaks. But best scores on the square map and the hex map now sit on the same board for the same rules.
 - The replay fixture was recorded again on this code (Standard, two-seat Grim, Siege), and is now a lock on this behaviour.
+- The shared arcade test that a log doesn't earn its score on another seed now uses seed 26. Tower of Ryan's log tied exactly on 22 (seat scores all different), and Chip Stack's tied on 23 and 24. A tie is a real tie, not a fault, so the test needs a seed where none tie.
 
 ### Not verified
 
