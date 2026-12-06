@@ -53,7 +53,7 @@ describe("Tower of Ryan: the Original", () => {
     expect(ORIGINAL.mode).toBe("original");
     expect(bulwark.normalize({ id: "standard", mode: "original" }).mode).toBe("original");
     expect(bulwark.validate(ORIGINAL)).toEqual([]);
-    expect(bulwark.fields.find((f) => f.key === "mode")!.options!.map((o) => o[0])).toEqual(["classic", "siege", "original"]);
+    expect(bulwark.fields.find((f) => f.key === "mode")!.options!.map((o) => o[0])).toEqual(["classic", "siege", "wild", "original"]);
     expect(bulwark.describe(ORIGINAL)[0]).toMatch(/Original/);
     const s = bulwark.newGame(ORIGINAL, 1, 5);
     bulwark.step(s, []);

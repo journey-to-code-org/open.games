@@ -97,6 +97,7 @@ export * from "./bowling.js";
 export * from "./arcade.js";
 export * from "./skyfire.js";
 export * from "./bulwark.js";
+export * from "./bulwark-wild.js";
 export * from "./chipstack.js";
 export * from "./pinkslipscars.js";
 export * from "./pinkslipsgarage.js";
