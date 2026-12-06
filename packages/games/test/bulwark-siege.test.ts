@@ -129,7 +129,7 @@ describe("Tower of Ryan: the same commands, the same game", () => {
   it("is Classic by default, and rules saved before there were modes are Classic", () => {
     expect(bulwark.normalize(undefined).mode).toBe("classic");
     expect(bulwark.normalize({ id: "grim", name: "Grim", lives: 10, gold: 200, toughness: 125, interest: true }).mode).toBe("classic");
-    expect(BULWARK_PRESETS.filter((p) => p.id !== "siege").every((p) => p.mode === "classic")).toBe(true);
+    expect(BULWARK_PRESETS.filter((p) => p.id !== "siege" && p.id !== "original").every((p) => p.mode === "classic")).toBe(true);
     expect(bulwark.normalize({ id: "standard", mode: "siege" }).mode).toBe("siege");
     expect(bulwark.normalize({ id: "standard", mode: "lava" }).mode).toBe("classic");
     expect(bulwark.validate({ ...CLASSIC, mode: "lava" as never })).toHaveLength(1);
@@ -408,7 +408,7 @@ describe("Tower of Ryan: how many towers", () => {
   it("has its limits as named numbers", () => {
     expect(BULWARK_BOT_UPGRADE_AT).toBe(36);
     expect(BULWARK_BOT_MAX_TOWERS).toBe(90);
-    expect(BULWARK_BUILD_ON_ROAD).toEqual({ classic: false, siege: true });
+    expect(BULWARK_BUILD_ON_ROAD).toEqual({ classic: false, siege: true, original: false });
   });
 
   it("is bounded by room: every hex but road in Classic, and in Siege road too where every way in keeps a way down", () => {

@@ -21,6 +21,7 @@
 import type { PlayStyle } from "@journey-to-code/rules";
 import { heading8, points, type ArcadeBuild, type ArcadeEvent, type ArcadeGame, type ArcadeSummary, type ArcadeThing, type ArcadeView } from "./arcade.js";
 import { nextRandom, who, type BaseRules } from "./table.js";
+import { originalBulwark, type OriginalBulwarkState } from "./bulwark-original.js";
 
 export const BULWARK_FIELD = { width: 6000, height: 8000 };
 /**
@@ -46,12 +47,14 @@ const FIRST_BREATH = RATE * 20;
 const TONES = ["blue", "red", "green", "gold"];
 
 /**
- * How the game is played. Classic: the road is the road, towers stand beside it, and nothing touches
- * a tower. Siege: towers may stand on the road too, and the waves fight back: some smash towers,
- * some lay new road, and they all find their own way down (see "Siege" below).
+ * How the game is played. Classic: the roads are the roads, towers stand beside them, and nothing
+ * touches a tower. Siege: towers may stand on the road too, and the waves fight back: some smash
+ * towers, some lay new road (see "Siege" below). Original: the game as it was first made, before
+ * Siege and hexes, on a grid of squares with one road, played by that version's own code
+ * (`bulwark-original.ts`), exactly as it played then.
  */
-export type BulwarkMode = "classic" | "siege";
-export const BULWARK_MODES: BulwarkMode[] = ["classic", "siege"];
+export type BulwarkMode = "classic" | "siege" | "original";
+export const BULWARK_MODES: BulwarkMode[] = ["classic", "siege", "original"];
 
 export interface BulwarkRules extends BaseRules {
   /** How many may get through. */
@@ -72,6 +75,7 @@ export const BULWARK_PRESETS: BulwarkRules[] = [
   { id: "grim", name: "Grim", lives: 10, gold: 200, toughness: 125, interest: true, mode: "classic" },
   { id: "lastgate", name: "Last gate", lives: 1, gold: 260, toughness: 100, interest: false, mode: "classic" },
   { id: "siege", name: "Siege", lives: 20, gold: 300, toughness: 100, interest: true, mode: "siege" },
+  { id: "original", name: "Original", lives: 20, gold: 220, toughness: 100, interest: true, mode: "original" },
 ];
 
 // ---- How many towers ----------------------------------------------------------------------------
@@ -80,7 +84,7 @@ export const BULWARK_PRESETS: BulwarkRules[] = [
 // that is not road. These are the numbers that do bound it (see DESIGN-CHANGES.md for old and new).
 
 /** Siege only: towers may stand on road hexes too, as long as every way in keeps a way to the gate. Classic keeps them off the road. */
-export const BULWARK_BUILD_ON_ROAD: Record<BulwarkMode, boolean> = { classic: false, siege: true };
+export const BULWARK_BUILD_ON_ROAD: Record<BulwarkMode, boolean> = { classic: false, siege: true, original: false };
 /** The computer player stops putting up new towers and turns to upgrading once there are this many (was 26). */
 export const BULWARK_BOT_UPGRADE_AT = 36;
 /** The computer player builds no more than this many towers, whatever its gold (was 60). */
@@ -1375,7 +1379,17 @@ function normalize(rules: unknown): BulwarkRules {
   };
 }
 
-export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
+/** A game of Tower of Ryan: on hexes (Classic, Siege), or the Original on squares. */
+export type AnyBulwarkState = BulwarkState | OriginalBulwarkState;
+const isOriginal = (s: AnyBulwarkState): s is OriginalBulwarkState => (s.rules as { mode?: string }).mode === "original";
+/** Room for either grid's cells: each game takes what is on its own grid from it. */
+function anyInput(given: unknown): BulwarkInput {
+  const own = safeInput(given);
+  const g = (given && typeof given === "object" ? given : {}) as Record<string, unknown>;
+  return { ...own, col: clamp(whole(g.col), 0, Math.max(COLS, 12) - 1), row: clamp(whole(g.row), 0, Math.max(ROWS, 16) - 1) };
+}
+
+export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = {
   id: "bulwark",
   name: "Tower of Ryan",
   emoji: "🏯",
@@ -1386,7 +1400,7 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
   teams: false,
   presets: BULWARK_PRESETS,
   fields: [
-    { key: "mode", label: "Mode", hint: "Classic: towers beside the road, and nothing touches them. Siege: build on the road too, but brutes and bosses smash towers and grunts lay new road", kind: "choice", options: [["classic", "Classic"], ["siege", "Siege"]] },
+    { key: "mode", label: "Mode", hint: "Classic: hexes, roads from two or three ways in, towers beside them. Siege: build on the road too, but brutes and bosses smash towers and grunts lay new road. Original: the first Tower of Ryan, squares and one road", kind: "choice", options: [["classic", "Classic"], ["siege", "Siege"], ["original", "Original"]] },
     { key: "lives", label: "Lives", hint: "How many may get through the gate", kind: "number", min: 1, max: 50 },
     { key: "gold", label: "Starting gold", kind: "choice", options: [[200, "200"], [220, "220"], [260, "260"], [300, "300"], [400, "400"]] },
     { key: "toughness", label: "Waves", kind: "choice", options: [[80, "Softer"], [100, "Normal"], [125, "Tougher"], [150, "Brutal"]] },
@@ -1398,10 +1412,11 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
     if (!Number.isInteger(rules.lives) || rules.lives < 1 || rules.lives > 50) problems.push("Lives must be between 1 and 50.");
     if (!Number.isInteger(rules.gold) || rules.gold < 100 || rules.gold > 1000) problems.push("Starting gold must be between 100 and 1,000.");
     if (!Number.isInteger(rules.toughness) || rules.toughness < 50 || rules.toughness > 200) problems.push("Toughness must be between 50% and 200%.");
-    if (!BULWARK_MODES.includes(rules.mode)) problems.push("The mode must be Classic or Siege.");
+    if (!BULWARK_MODES.includes(rules.mode)) problems.push("The mode must be Classic, Siege or Original.");
     return problems;
   },
   describe(rules) {
+    if (rules.mode === "original") return ["The Original: the first Tower of Ryan, on a grid of squares with one road, as it was before Siege and hexes.", ...originalBulwark.describe!(rules)];
     return [
       `${rules.lives === 1 ? "One life: the first through the gate ends it" : `${rules.lives} lives: each one through the gate costs one, a brute two and a boss ten`}. You start with ${rules.gold} gold.`,
       rules.toughness === 100 ? "Waves are as tough as usual, and tougher every wave." : `Waves are ${rules.toughness}% as tough as usual, and tougher every wave.`,
@@ -1426,7 +1441,8 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
     "The roads are different every game: two or three ways in, joining on the way down to one gate. Flyers go straight from over their way in to the gate.",
   ],
   rate: RATE,
-  newGame(rules, seats, seed) {
+  newGame(rules, seats, seed): AnyBulwarkState {
+    if (rules.mode === "original") return originalBulwark.newGame(rules, seats, seed);
     const count = clamp(Math.trunc(seats) || 1, 1, 4);
     const s: BulwarkState = {
       rules,
@@ -1464,9 +1480,9 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
     return s;
   },
   idle: IDLE,
-  input: safeInput,
-  step,
-  view,
-  bot,
-  summary,
+  input: anyInput,
+  step: (s, inputs) => (isOriginal(s) ? originalBulwark.step(s, inputs) : step(s, inputs)),
+  view: (s) => (isOriginal(s) ? originalBulwark.view(s) : view(s)),
+  bot: (s, seat, style, rand) => (isOriginal(s) ? originalBulwark.bot!(s, seat, style, rand) : bot(s, seat, style, rand)),
+  summary: (s) => (isOriginal(s) ? originalBulwark.summary(s) : summary(s)),
 };

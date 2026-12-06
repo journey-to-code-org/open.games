@@ -5,6 +5,14 @@ open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
 ## Hexes, more ways in, and roads that branch (0.1.49, branch `feat/bulwark-hex`)
 
+### The Original mode
+
+- **`mode: "original"`** (preset "Original") plays Tower of Ryan as it was before Siege and hexes, in games 0.1.47: 12 × 16 squares, one road, towers beside it, nothing touching them.
+- **It is the old code, not a copy of how it worked.** `bulwark-original.ts` is 0.1.47's `bulwark.ts` with only its exported names changed. `bulwark.ts` hands an Original game's `newGame`, `step`, `view`, `bot` and `summary` to it. Writing the old rules again on top of the new code would have drifted; this can't.
+- **Proven the same**: two games recorded on 0.1.47's code that night (the computer player's commands, and how each ended) play out in the Original exactly as they did then: tick, wave, gold, lives, kills, every seat's score and the random source's state (`bulwark-original.test.ts`). Scores are checked by replay too.
+- **Commands** keep room for the Original's 12th column: the game's `input` allows columns 0–11 and rows 0–16, and each grid takes its own from that.
+- **The screens** draw it with the square fallback they already had, with its own dirt road and its circular reach, as before. The new tower and creep pictures are shared by every mode.
+
 ### The grid
 
 - **Pointy-topped hexes, "odd-r" offset rows** (`BULWARK_HEX`): 17 rows of 11, every odd row set half a hex right. Pointy-top fits a tall 6000 × 8000 field better than flat-top: rows stack 450 apart, so 17 rows fill the height with a margin, and 11 hexes 520 across (with the half-hex shift) fill the width to within 20 units.
