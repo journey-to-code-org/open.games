@@ -1877,7 +1877,7 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
         const hp = Math.max(1, Math.round((c.max * 35) / 100));
         born.push({ ...c, id: s.nextId++, kind: "splitling", hp, max: hp, bounty: Math.max(1, Math.floor(c.bounty / 4)), slow: 0, slowTo: 10, hold: 0, smash: 0, part: Math.min(CELL, c.part + i * 60), name: undefined, rank: undefined, pouch: undefined });
       }
-      say(s, "split", x, y, { tone: "violet" });
+      say(s, "splitter", x, y, { tone: "violet" });
     }
     return false;
   });
@@ -1967,6 +1967,7 @@ function buildOf(s: BulwarkState): ArcadeBuild {
       ? {
           secrets: Array.from({ length: s.seats }, (_, seat) => ({
             seat,
+            ...(seat === s.traitor ? { raid: true } : {}),
             text:
               seat === s.traitor
                 ? "You are the traitor. Your towers miss half their shots, and you can spend the gold on raids at the gate (R). Let the gate fall without being found out."

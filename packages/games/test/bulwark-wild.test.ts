@@ -177,7 +177,7 @@ describe("Tower of Ryan: Wild's creeps", () => {
     bulwark.step(s, [cmd("build", ...at(beside(s, p[5]!)), "sniper")]);
     const c = walker(s, "splitter", p[4]!, 200);
     c.hp = 1;
-    run(s, 300, () => ev(s, "split").length > 0);
+    run(s, 300, () => ev(s, "splitter").length > 0);
     const kids = s.creeps.filter((k) => k.kind === "splitling");
     expect(kids.length).toBe(2);
     for (const k of kids) expect([k.hp, k.max]).toEqual([70, 70]);
@@ -564,6 +564,7 @@ describe("Tower of Ryan: playing together", () => {
     const secrets = bulwark.view(s).build!.secrets!;
     expect(secrets.length).toBe(3);
     expect(secrets.filter((x) => /You are the traitor/.test(x.text)).map((x) => x.seat)).toEqual([s.traitor]);
+    expect(secrets.filter((x) => x.raid).map((x) => x.seat)).toEqual([s.traitor]);
     const honest = (s.traitor + 1) % 3;
     bulwark.step(s, seatInputs(3, honest, cmd("raid")));
     expect(nope(s)).toBe("No raids in this game");

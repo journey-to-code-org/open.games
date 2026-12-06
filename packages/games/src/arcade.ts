@@ -148,7 +148,7 @@ export interface ArcadeBuild {
   /** What a raid costs now, where seats can send creeps. */
   raid?: number;
   /** Words for one seat's eyes only (the screen shows each seat its own). Anyone holding the state can read them. */
-  secrets?: { seat: number; text: string }[];
+  secrets?: { seat: number; text: string; /** This seat may raid (where only one can). */ raid?: boolean }[];
 }
 
 /**

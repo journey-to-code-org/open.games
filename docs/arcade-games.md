@@ -132,7 +132,7 @@ A Siege game's `closed` is empty: any hex may be tried, and the game says why no
   - Healers give everything on their hex and the six around it a twentieth of what it can take, every second (`heal`).
   - Bridgers lay road like grunts, but in planks of two hexes, three times as fast, as a crew of their own.
   - Gremlins go for the richest tower (bait counts 400 richer), steal from beside it every second, five times or until the gold runs out (`steal`), then run for the gate. Killing one pays back what it carried (`pouch`).
-  - Splitters burst into two splitlings with 35% of what they could take (`split`).
+  - Splitters burst into two splitlings with 35% of what they could take (`splitter`).
 - **Towers.** Bait (`range` 0) draws smashers within its lure (`extra`: 3 to 5 hexes) to stand beside it and smash it first, and looks richest to gremlins. A wall is cheap and only blocks a hex. Neither shoots.
 - **Combos**, between towers on hexes side by side (`built[].combo`, `mark: "combo"` on the thing):
   - Shatter: a tesla beside a frost does double to what is slowed.
