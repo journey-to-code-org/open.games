@@ -258,9 +258,14 @@ interface Creep {
   /** Ticks until it can strike a tower again, and how hard it strikes (0: never; only in Siege). */
   hold: number;
   smash: number;
-  /** Siege, a kind that lays road: the cells it means to lay, the first being laid now, with the ticks it has left. */
+  /**
+   * Siege, a kind that lays road: its way to the gate, hex by hex, road to walk and ground to lay;
+   * the ticks left on the hex being laid; and the count of changes to the ground (`ways`) it was
+   * planned on, so it plans again when the ground changes.
+   */
   plan?: number[];
   work?: number;
+  planned?: number;
 }
 interface Spawn {
   at: number;
@@ -810,47 +815,147 @@ function leavesAWay(s: BulwarkState, cell: number): boolean {
 const trodden = (s: BulwarkState, cell: number) =>
   s.creeps.some((c) => c.kind !== "flyer" && (hexOf(c) === cell || (c.y >= TOP - ROW_STEP && hexAt(c.x, c.y) === cell)));
 
+// ---- Roadworks: A* ---------------------------------------------------------------------------
+//
+// A kind that lays road plans its way to the gate by A*, over (hex, hexes of new road laid so far).
+// Every step is priced in ticks: walking into a road hex takes the walk; laying a bare hex takes
+// BULWARK_ROAD_TICKS stood on the hex before it (counted at a share, BULWARK_ROAD_SHARE, since the
+// whole wave walks it after), then the walk onto it. On top of that, time spent
+// where towers reach is priced by the hurt they would do in it (DREAD ticks a point), so a way
+// round a kill zone can beat the straight one. The guess of what is left, hexes to the gate times
+// the walk, never comes to more than the real price, so the way A* finds is the cheapest there is.
+// It digs only when that way, new road and old, is cheaper than the cheapest along the road there
+// is now, priced the same way.
+
+/** Ticks a point of hurt is worth to a road-layer weighing one way against another. */
+export const BULWARK_ROAD_DREAD = 20;
+const DREAD = BULWARK_ROAD_DREAD;
 /**
- * Roadworks. A kind that lays road, standing in the middle of road hex `here`, looks for a
- * shorter way to the gate that it could lay: up to BULWARK_ROAD_REACH hexes of bare ground (no
- * tower, nobody else's roadworks), from `here` to a road hex that is open and nearer the gate.
- * It counts only if the whole way, new road and old, is strictly fewer hexes than the way it
- * has. The shortest such way wins (then the one with less to lay, then the first found).
+ * Road laid is road for the whole wave behind, so a road-layer counts only this share of the time
+ * laying takes (1 in BULWARK_ROAD_SHARE). The hurt it takes standing there laying it is its own, and
+ * counts in full.
  */
-function planRoad(s: BulwarkState, here: number, w: Ways): number[] | null {
-  const now = w.walk[here]!;
-  if (now >= FAR) return null;
+export const BULWARK_ROAD_SHARE = 4;
+/** How much hurt the towers do in each hex, in points every 256 ticks, by the level each is at. */
+function danger(s: BulwarkState): Int32Array {
+  const d = new Int32Array(COLS * ROWS);
+  for (const t of s.towers) {
+    const level = TOWERS[t.kind].levels[t.level - 1]!;
+    const rate = Math.round((level.dmg * 256) / level.cool);
+    const home = t.row * COLS + t.col;
+    for (let c = 0; c < d.length; c++) if (hexDistance(home, c) <= level.range) d[c] = d[c]! + rate;
+  }
+  return d;
+}
+/** The price, in ticks, of spending `ticks` in hex `cell`. */
+const exposed = (d: Int32Array, cell: number, ticks: number) => ticks + Math.floor((ticks * d[cell]! * DREAD) / 256);
+
+/** The price of laying a hex while standing on `cell`: a share of the time, and all the hurt. */
+const layPrice = (d: Int32Array, cell: number) =>
+  Math.ceil(BULWARK_ROAD_TICKS / BULWARK_ROAD_SHARE) + Math.floor((BULWARK_ROAD_TICKS * d[cell]! * DREAD) / 256);
+
+/** The cheapest way to the gate for a road-layer from road hex `here`, laying at most `reach` hexes: its price, and the hexes in order (not `here`). */
+function aStar(s: BulwarkState, w: Ways, d: Int32Array, here: number, behind: number, reach: number, kind: CreepKind, bare: (cell: number) => boolean): { price: number; path: number[] } | null {
+  const walk = Math.ceil(CELL / CREEPS[kind].speed);
+  const layers = reach + 1;
+  const node = (cell: number, laid: number) => cell * layers + laid;
+  const best = new Int32Array(COLS * ROWS * layers).fill(FAR);
+  const back = new Int32Array(COLS * ROWS * layers).fill(-1);
+  const closed = new Uint8Array(COLS * ROWS * layers);
+  const guess = (cell: number) => hexDistance(cell, s.exit) * walk;
+  // A binary heap of [f, order, node]: lowest f first, then the first found, so it is the same every time.
+  const heap: number[][] = [];
+  let order = 0;
+  const push = (f: number, n: number) => {
+    const item = [f, order++, n];
+    let i = heap.push(item) - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heap[p]![0]! < f || (heap[p]![0]! === f && heap[p]![1]! < item[1]!)) break;
+      heap[i] = heap[p]!;
+      i = p;
+    }
+    heap[i] = item;
+  };
+  const pop = () => {
+    const top = heap[0]!;
+    const last = heap.pop()!;
+    if (heap.length) {
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1;
+        if (l >= heap.length) break;
+        const r = l + 1;
+        const c = r < heap.length && (heap[r]![0]! < heap[l]![0]! || (heap[r]![0]! === heap[l]![0]! && heap[r]![1]! < heap[l]![1]!)) ? r : l;
+        if (last[0]! < heap[c]![0]! || (last[0]! === heap[c]![0]! && last[1]! < heap[c]![1]!)) break;
+        heap[i] = heap[c]!;
+        i = c;
+      }
+      heap[i] = last;
+    }
+    return top;
+  };
+  const start = node(here, 0);
+  best[start] = 0;
+  push(guess(here), start);
+  while (heap.length) {
+    const [, , n] = pop() as [number, number, number];
+    if (closed[n]) continue;
+    closed[n] = 1;
+    const at = Math.floor(n / layers);
+    const laid = n % layers;
+    if (at === s.exit) {
+      const path: number[] = [];
+      for (let m = n; m !== start; m = back[m]!) path.unshift(Math.floor(m / layers));
+      return { price: best[n]!, path };
+    }
+    for (const g of around(at)) {
+      if (g === behind) continue;
+      let price: number;
+      let next: number;
+      if (w.road[g] && w.tower[g]! < 0) {
+        price = best[n]! + exposed(d, g, walk);
+        next = node(g, laid);
+      } else if (laid < reach && bare(g)) {
+        price = best[n]! + layPrice(d, at) + exposed(d, g, walk);
+        next = node(g, laid + 1);
+      } else continue;
+      if (closed[next] || price >= best[next]!) continue;
+      best[next] = price;
+      back[next] = n;
+      push(price + guess(g), next);
+    }
+  }
+  return null;
+}
+
+/**
+ * Roadworks. A kind that lays road, standing in the middle of road hex `here`, plans by A* the
+ * cheapest way to the gate, priced in time and in the hurt the towers would do: along the road as it
+ * is, or, when no other crew is at work, laying up to BULWARK_ROAD_REACH hexes of bare ground (no
+ * tower, nobody else's roadworks) where that comes cheaper. Never back the way it came (`behind`).
+ * The plan is the whole way, road it walks and ground it lays, in order; null when there is none.
+ */
+function planRoad(s: BulwarkState, me: Creep, here: number, behind: number, w: Ways): number[] | null {
   const taken = new Set<number>();
   let crews = 0;
   for (const c of s.creeps) {
-    if (c.plan?.length) crews++;
-    for (const p of c.plan ?? []) taken.add(p);
+    if (c === me || !c.plan) continue;
+    const ground = c.plan.filter((p) => !w.road[p]);
+    if (ground.length) crews++;
+    for (const p of ground) taken.add(p);
   }
-  if (crews >= BULWARK_ROAD_CREWS) return null;
-  const ground = (cell: number) => !w.road[cell] && w.tower[cell]! < 0 && !taken.has(cell);
-  const from = new Map<number, number>([[here, -1]]);
-  let edge = [here];
-  let best: { total: number; laid: number; end: number } | null = null;
-  for (let depth = 1; depth <= BULWARK_ROAD_REACH && edge.length; depth++) {
-    const next: number[] = [];
-    for (const at of edge) {
-      for (const g of around(at)) {
-        if (from.has(g) || !ground(g)) continue;
-        from.set(g, at);
-        next.push(g);
-        for (const r of around(g)) {
-          if (r === here || !w.road[r] || w.tower[r]! >= 0 || w.walk[r]! >= FAR) continue;
-          const total = depth + 1 + w.walk[r]!;
-          if (total < now && (!best || total < best.total)) best = { total, laid: depth, end: g };
-        }
-      }
-    }
-    edge = next;
-  }
-  if (!best) return null;
-  const plan: number[] = [];
-  for (let at = best.end; at !== here; at = from.get(at)!) plan.unshift(at);
-  return plan;
+  const bare = (cell: number) => !w.road[cell] && w.tower[cell]! < 0 && !taken.has(cell);
+  const d = danger(s);
+  const stay = aStar(s, w, d, here, behind, 0, me.kind, bare);
+  if (crews >= BULWARK_ROAD_CREWS) return stay?.path ?? null;
+  const dig = aStar(s, w, d, here, behind, BULWARK_ROAD_REACH, me.kind, bare);
+  return (dig && (!stay || dig.price < stay.price) ? dig : stay)?.path ?? null;
+}
+
+/** The hex a road-layer is laying, or is on its way to lay: the first of its plan that isn't road yet. */
+function worksOf(c: Creep, road: Uint8Array): number | undefined {
+  return c.plan?.find((cell) => !road[cell]);
 }
 
 /** A tower knocked down: gone, every trace of it, and the ground changes. Nothing is paid back. */
@@ -883,24 +988,26 @@ const choose = (c: Creep, here: number, n: number) => ((Math.imul(c.id, 26544357
 function decide(s: BulwarkState, c: Creep, here: number): number | null {
   const w = waysOf(s);
   const data = CREEPS[c.kind];
-  // Roadworks first (Siege): lay the next hex, then walk onto it.
-  if (siege(s) && data.roadworks && !c.plan?.length) {
-    const plan = planRoad(s, here, w);
-    if (plan) {
-      c.plan = plan;
-      c.work = BULWARK_ROAD_TICKS;
-      say(s, "roadworks", ...cellCentre(plan[0]!), { amount: plan.length });
-    }
+  // Road-layers (Siege) go by their own plan: planned again at a hex's middle when the ground has
+  // changed since, unless it is part way through laying a hex.
+  if (siege(s) && data.roadworks && (!c.plan?.length || (c.planned !== s.ways && w.road[c.plan[0]!]))) {
+    const digging = c.plan?.some((p) => !w.road[p]) ?? false;
+    const from = hexAt(c.fx, c.fy);
+    const plan = planRoad(s, c, here, from === here ? -1 : from, w);
+    c.plan = plan?.length ? plan : undefined;
+    c.planned = c.plan ? s.ways : undefined;
+    c.work = c.plan ? BULWARK_ROAD_TICKS : undefined;
+    const at = worksOf(c, w.road);
+    if (at !== undefined && !digging) say(s, "roadworks", ...cellCentre(at), { amount: c.plan!.filter((p) => !w.road[p]).length });
   }
   if (c.plan?.length) {
     const next = c.plan[0]!;
     if (w.tower[next]! >= 0 || !around(here).includes(next)) {
       // Built over, or it lost its place: give it up.
-      c.plan = undefined;
-      c.work = undefined;
+      c.plan = c.work = c.planned = undefined;
     } else if (w.road[next]) {
       c.plan.shift();
-      if (!c.plan.length) c.plan = c.work = undefined;
+      if (!c.plan.length) c.plan = c.work = c.planned = undefined;
       else c.work = BULWARK_ROAD_TICKS;
       return next;
     } else {
@@ -908,7 +1015,7 @@ function decide(s: BulwarkState, c: Creep, here: number): number | null {
       if (c.work > 0) return null;
       s.laid.push(next);
       groundChanged(s);
-      say(s, "laid", ...cellCentre(next), { amount: c.plan.length - 1 });
+      say(s, "laid", ...cellCentre(next), { amount: c.plan.filter((p) => p !== next && !w.road[p]).length });
       return null; // walked onto next tick, once the ground is worked out again
     }
   }
@@ -1214,7 +1321,10 @@ function buildOf(s: BulwarkState): ArcadeBuild {
     exit: s.exit,
     // In Siege the road may be built on too, where a way down is left: the game says no when it isn't.
     closed: BULWARK_BUILD_ON_ROAD[s.rules.mode] ? [] : s.road,
-    ...(siege(s) ? { laid: [...s.laid], works: s.creeps.flatMap((c) => (c.plan?.length ? [c.plan[0]!] : [])) } : {}),
+    ...(siege(s) ? { laid: [...s.laid], works: s.creeps.flatMap((c) => {
+          const at = worksOf(c, waysOf(s).road);
+          return at === undefined ? [] : [at];
+        }) } : {}),
     bank: s.bank,
     lives: s.lives,
     shop: BULWARK_TOWERS.map((key) => ({ key, label: TOWERS[key].label, cost: TOWERS[key].levels[0].cost, hint: TOWERS[key].hint, range: TOWERS[key].levels[0].range, tone: TOWERS[key].tone })),
@@ -1301,7 +1411,7 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
   // Siege: road being laid is a short cut past everything, so a dart goes where it is being laid.
   if (siege(s) && s.towers.length < BULWARK_BOT_MAX_TOWERS && s.bank >= TOWERS.dart.levels[0].cost) {
     for (const c of s.creeps) {
-      const at = c.plan?.[0];
+      const at = worksOf(c, waysOf(s).road);
       if (at !== undefined && !towerAt(s, at % COLS, Math.floor(at / COLS)) && !trodden(s, at)) return act("build", at % COLS, Math.floor(at / COLS), "dart");
     }
   }
