@@ -2,7 +2,7 @@
 // once, what each tower is good at counted in hexes, what gets through the gate, the clock between
 // waves, and where the gold comes from.
 import { describe, expect, it } from "vitest";
-import { BULWARK_HEX, BULWARK_PRESETS, BULWARK_TOWERS, bulwark, hexAt, hexDistance, hexNeighbours, type BulwarkInput, type BulwarkState, type TowerKind } from "../src/index.js";
+import { BULWARK_CLASSIC_TOWERS, BULWARK_HEX, BULWARK_PRESETS, BULWARK_TOWERS, bulwark, hexAt, hexDistance, hexNeighbours, type BulwarkInput, type BulwarkState, type TowerKind } from "../src/index.js";
 
 const STANDARD = BULWARK_PRESETS[0]!;
 const { cols: COLS, rows: ROWS, width: HEX_W, rowStep: ROW_STEP, left: LEFT, top: TOP } = BULWARK_HEX;
@@ -171,7 +171,7 @@ describe("Tower of Ryan (bulwark): play", () => {
     // Classic: never on a road, any road.
     for (const road of [s.paths[0]![3]!, s.entries.at(-1)!, s.exit]) {
       bulwark.step(s, [cmd("build", ...at(road))]);
-      expect(s.events.find((e) => e.kind === "nope")?.text).toBe("That's the road");
+      expect(s.events.find((e) => e.kind === "nope")?.text).toBe("Only walls and spikes go on the road");
     }
     s.bank = 10;
     const [c2, r2] = beside(s, 12);
@@ -458,8 +458,9 @@ describe("Tower of Ryan (bulwark): waves and gold", () => {
     expect(build.roads).toHaveLength(s.paths.length);
     // The first road, in above its way in and out below the gate.
     expect(build.road).toHaveLength(s.paths[0]!.length + 2);
-    expect(build.shop.map((i) => i.key)).toEqual(BULWARK_TOWERS);
-    expect(build.shop.every((i) => i.cost > 0 && i.range > 0 && i.hint && i.label)).toBe(true);
+    expect(build.shop.map((i) => i.key)).toEqual([...BULWARK_CLASSIC_TOWERS, "bait"]);
+    expect(build.shop.filter((i) => i.locked).map((i) => i.key)).toEqual(["bait"]);
+    expect(build.shop.every((i) => i.cost > 0 && i.range >= 0 && i.hint && i.label)).toBe(true);
     expect(build.closed).toEqual(s.road);
     expect(build.built).toEqual([{ id: s.towers[0]!.id, col, row, key: "sniper", label: "Sniper", level: 1, maxLevel: 3, upgrade: 140, sell: 98, range: 6, seat: 0 }]);
     expect(bulwark.view(s).things.find((t) => t.kind === "tower:sniper")).toMatchObject({ level: 1, range: 6, seat: 0 });

@@ -132,12 +132,21 @@ export const BULWARK_BOT_UPGRADE_AT = 36;
 /** The computer player builds no more than this many towers, whatever its gold (was 60). */
 export const BULWARK_BOT_MAX_TOWERS = 90;
 
-export type TowerKind = "dart" | "mortar" | "frost" | "tesla" | "sniper" | "bait" | "wall";
-/** What there is to build in Classic and Siege. */
+export type TowerKind = "dart" | "mortar" | "frost" | "tesla" | "sniper" | "bait" | "wall" | "trap" | "mine" | "beacon";
+/** The towers that shoot. */
 export const BULWARK_TOWERS: TowerKind[] = ["dart", "mortar", "frost", "tesla", "sniper"];
-/** What there is to build in Wild: the same, and bait and walls. */
-export const BULWARK_WILD_TOWERS: TowerKind[] = [...BULWARK_TOWERS, "bait", "wall"];
-const TOWER_KINDS: TowerKind[] = BULWARK_WILD_TOWERS;
+/**
+ * What there is to build in Classic: the towers that shoot, and walls and spikes (the only things
+ * that may go on the road there), a gold mine and a beacon. Original keeps to the towers that shoot.
+ */
+export const BULWARK_CLASSIC_TOWERS: TowerKind[] = [...BULWARK_TOWERS, "wall", "trap", "mine", "beacon"];
+/** What there is to build in Siege and Wild: all that, and bait for the smashers. */
+export const BULWARK_SIEGE_TOWERS: TowerKind[] = [...BULWARK_CLASSIC_TOWERS, "bait"];
+/** What may go on the road in every mode but Original: walls block it, spikes don't. */
+export const BULWARK_ROAD_KINDS: TowerKind[] = ["wall", "trap"];
+/** @deprecated Wild has what Siege has: BULWARK_SIEGE_TOWERS. */
+export const BULWARK_WILD_TOWERS: TowerKind[] = BULWARK_SIEGE_TOWERS;
+const TOWER_KINDS: TowerKind[] = BULWARK_SIEGE_TOWERS;
 
 /** What a seat asks for. It is carried out on the tick its `n` is first seen, and not again. */
 export interface BulwarkInput {
@@ -221,7 +230,7 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
   },
   bait: {
     label: "Bait",
-    hint: "Does nothing but look tasty. Smashers in reach go for it, and gremlins think it's the richest thing on the field. Wild only.",
+    hint: "Build it off the road near where brutes walk. Smashers within a few hexes stop to smash it first (gremlins go for it too), so your towers get longer at them.",
     tone: "pink",
     levels: [
       { cost: 35, range: 0, dmg: 0, cool: 60, extra: 3, hp: 500 },
@@ -231,12 +240,42 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
   },
   wall: {
     label: "Wall",
-    hint: "Cheap, does nothing, blocks a hex. Wall them into a maze (you can't close a way in). Wild only.",
+    hint: "Build it on the road to block that hex: the waves walk the long way round. Wall a maze past your towers (you can't close a way in). Walls side by side join up.",
     tone: "grey",
     levels: [
       { cost: 15, range: 0, dmg: 0, cool: 60, extra: 0, hp: 300 },
       { cost: 25, range: 0, dmg: 0, cool: 60, extra: 0, hp: 600 },
       { cost: 45, range: 0, dmg: 0, cool: 60, extra: 0, hp: 1000 },
+    ],
+  },
+  trap: {
+    label: "Spikes",
+    hint: "Build it on the road: it doesn't block, it stabs everything that walks over it (not flyers). Best where roads join and every wave passes.",
+    tone: "red",
+    levels: [
+      { cost: 60, range: 0, dmg: 26, cool: 24, extra: 0, hp: 220 },
+      { cost: 50, range: 0, dmg: 46, cool: 22, extra: 0, hp: 320 },
+      { cost: 90, range: 0, dmg: 84, cool: 20, extra: 0, hp: 460 },
+    ],
+  },
+  mine: {
+    label: "Gold mine",
+    hint: "Build it away from the road: it pays gold at the start of every wave (more each level). Gremlins can smell it.",
+    tone: "gold",
+    levels: [
+      { cost: 100, range: 0, dmg: 0, cool: 60, extra: 12, hp: 300 },
+      { cost: 90, range: 0, dmg: 0, cool: 60, extra: 22, hp: 420 },
+      { cost: 160, range: 0, dmg: 0, cool: 60, extra: 36, hp: 600 },
+    ],
+  },
+  beacon: {
+    label: "Beacon",
+    hint: "Build it in the middle of your towers: every tower on the six hexes round it does more damage (a fifth more, then more each level).",
+    tone: "teal",
+    levels: [
+      { cost: 120, range: 1, dmg: 0, cool: 60, extra: 20, hp: 260 },
+      { cost: 110, range: 1, dmg: 0, cool: 60, extra: 32, hp: 380 },
+      { cost: 200, range: 1, dmg: 0, cool: 60, extra: 48, hp: 540 },
     ],
   },
 };
@@ -362,7 +401,25 @@ interface Creep {
   owner?: number;
   /** Its speed, as a percentage of its kind's (weather, mutators, ascension). */
   pace?: number;
+  /** Wild: an elite's gift (shielded, armoured, swift, regenerating), and a shielded one's hits it can still shrug off. */
+  elite?: BulwarkElite;
+  shield?: number;
 }
+/** Wild's elites, from wave 8: a gift each. */
+export type BulwarkElite = "shielded" | "armoured" | "swift" | "regen";
+export const BULWARK_ELITES: BulwarkElite[] = ["shielded", "armoured", "swift", "regen"];
+/** Wild's elites: what each is called on the field, and from which wave they come. */
+export const BULWARK_ELITE: Record<BulwarkElite, { label: string; tone: string }> = {
+  shielded: { label: "Shielded", tone: "cyan" },
+  armoured: { label: "Armoured", tone: "grey" },
+  swift: { label: "Swift", tone: "orange" },
+  regen: { label: "Regenerating", tone: "lime" },
+};
+/** Wild: elites come from this wave on, one in 25 at first and one more in 100 each wave, up to one in three. */
+export const BULWARK_ELITE_FROM = 8;
+const eliteChance = (wave: number) => Math.min(33, 4 + (wave - BULWARK_ELITE_FROM));
+/** Hits a shielded elite shrugs off before it's hurt at all. */
+const SHIELD_HITS = 4;
 interface Spawn {
   at: number;
   kind: CreepKind;
@@ -484,6 +541,15 @@ const toughOf = (s: BulwarkState) => (has(s, "glass") ? 50 : 100) * (has(s, "thi
 /** What a tower can take at a level, as things stand. */
 const hpAt = (s: BulwarkState, kind: TowerKind, level: number) => Math.max(1, Math.round((TOWERS[kind].levels[level - 1]!.hp * toughOf(s)) / 100));
 /** A tower's numbers as they are now: its level's, with Wild's combos, mutators and fog. */
+/** What there is to build in this game. */
+const shopKinds = (s: BulwarkState): TowerKind[] => (s.rules.mode === "original" ? BULWARK_TOWERS : siege(s) ? BULWARK_SIEGE_TOWERS : BULWARK_CLASSIC_TOWERS);
+/** Why a kind can't be built in this game, or undefined if it can. */
+function lockOf(s: BulwarkState, kind: TowerKind): string | undefined {
+  if (shopKinds(s).includes(kind)) return undefined;
+  if (s.rules.mode === "original") return "Not in Original: try Standard, Siege or Wild";
+  return kind === "bait" ? "Only in Siege and Wild, where brutes smash towers" : "Not in this game";
+}
+
 function stat(s: BulwarkState, t: Tower, near?: Map<number, Tower>): Level {
   const base = levelOf(t);
   let { range, dmg, cool } = base;
@@ -499,6 +565,16 @@ function stat(s: BulwarkState, t: Tower, near?: Map<number, Tower>): Level {
     if (has(s, "overclock")) cool = Math.ceil(cool / 2);
     if (has(s, "glass")) dmg = Math.ceil((dmg * 3) / 2);
     if (s.weather === "fog") range = Math.max(1, range - 1);
+  }
+  // A beacon beside it: more damage, by the best beacon's share.
+  if (dmg > 0 && s.towers.some((o) => o.kind === "beacon")) {
+    let boost = 0;
+    const by = near ?? towersByCell(s);
+    for (const c of around(t.row * COLS + t.col)) {
+      const b = by.get(c);
+      if (b?.kind === "beacon") boost = Math.max(boost, levelOf(b).extra);
+    }
+    if (boost) dmg = Math.round((dmg * (100 + boost)) / 100);
   }
   return { range, dmg, cool, extra, cost, hp };
 }
@@ -859,6 +935,13 @@ function startWave(s: BulwarkState, early: boolean, seat = 0) {
     const share = s.wave * 50;
     s.scores = s.scores.map((n, who) => (rivals(s) && s.livesBy[who]! <= 0 ? n : n + share));
     if (pay > 0) say(s, "pay", W / 2, H - 1000, { amount: pay, text: `Wave ${s.wave} held +${pay}` });
+    // Gold mines pay whoever built them.
+    for (const t of s.towers) {
+      if (t.kind !== "mine") continue;
+      const dug = levelOf(t).extra;
+      earn(s, t.seat, dug);
+      say(s, "mined", ...centre(t.col, t.row), { amount: dug, text: `+${dug}`, tone: "gold", seat: t.seat });
+    }
     // Wild: a boss wave held, and three mutators to choose between (one still on offer is taken as is).
     if (wild(s) && s.wave % 10 === 0) {
       if (s.offer) pickMutator(s, 0, -1);
@@ -976,6 +1059,18 @@ function spawn(s: BulwarkState, kind: CreepKind, more: { owner?: number; nemesis
     id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty,
     x: ex, y: fy, door, fx: ex, fy, to: kind === "flyer" ? -1 : entry, part: 0, hold: 0, smash: siege(s) ? smashOf(s, kind) : 0,
   };
+  // Wild: now and then an elite, with a gift, worth twice the gold.
+  if (wild(s) && s.wave >= BULWARK_ELITE_FROM && !more.nemesis && kind !== "boss" && kind !== "mum" && kind !== "splitling") {
+    const rand = nextRandom(s);
+    if (rand() * 100 < eliteChance(s.wave)) {
+      const elite = BULWARK_ELITES[Math.floor(rand() * BULWARK_ELITES.length)]!;
+      c.elite = elite;
+      c.bounty *= 2;
+      if (elite === "shielded") c.shield = SHIELD_HITS;
+      if (elite === "swift") pace += 40;
+      if (elite === "armoured" || elite === "regen") c.hp = c.max = Math.round((hp * 130) / 100);
+    }
+  }
   if (pace !== 100) c.pace = pace;
   if (more.owner !== undefined) c.owner = more.owner;
   if (more.nemesis && s.nemesis) {
@@ -1083,7 +1178,8 @@ function waysOf(s: BulwarkState): Ways {
   for (const c of s.road) road[c] = 1;
   for (const c of s.laid) road[c] = 1;
   const tower = new Int32Array(COLS * ROWS).fill(-1);
-  s.towers.forEach((t, i) => (tower[t.row * COLS + t.col] = i));
+  // Spikes are walked over: they don't stand in anyone's way.
+  s.towers.forEach((t, i) => t.kind !== "trap" && (tower[t.row * COLS + t.col] = i));
   const ways: Ways = {
     ways: s.ways,
     road,
@@ -1098,6 +1194,8 @@ function waysOf(s: BulwarkState): Ways {
 }
 /** The ground changed: work the ways down out again when next they are wanted. */
 const groundChanged = (s: BulwarkState) => void (s.ways++, kept.delete(s));
+/** Does building (or selling) one of these change the ways down? In Siege anything; in Classic only a wall. */
+const shiftsGround = (s: BulwarkState, kind: TowerKind) => siege(s) || kind === "wall";
 
 /** The hex a walker is on or walking into (−1 for one going out through the gate, and for a flyer). */
 const hexOf = (c: Creep) => (c.kind !== "flyer" && c.to >= 0 ? c.to : -1);
@@ -1144,8 +1242,14 @@ const DREAD = BULWARK_ROAD_DREAD;
  */
 export const BULWARK_ROAD_SHARE = 4;
 /** How much hurt the towers do in each hex, in points every 256 ticks, by the level each is at. */
+const dangers = new WeakMap<BulwarkState, { key: string; d: Int32Array }>();
 function danger(s: BulwarkState): Int32Array {
+  // The same until the ground, the weather or the mutators change: kept beside the state, like the ways.
+  const key = `${s.ways}|${s.towers.length}|${s.weather}|${s.mutators.join()}`;
+  const have = dangers.get(s);
+  if (have?.key === key) return have.d;
   const d = new Int32Array(COLS * ROWS);
+  dangers.set(s, { key, d });
   const by = towersByCell(s);
   for (const t of s.towers) {
     const level = stat(s, t, by);
@@ -1330,7 +1434,7 @@ function decide(s: BulwarkState, c: Creep, here: number): number | null {
     }
   }
   if (here === s.exit) return -1;
-  if (wild(s)) {
+  if (siege(s)) {
     const own = wildStep(s, c, here, w);
     if (own !== undefined) return own;
   }
@@ -1359,7 +1463,7 @@ function decide(s: BulwarkState, c: Creep, here: number): number | null {
 /** The richest tower on the field, to a gremlin: bait looks worth 400 more than went into it. */
 function richest(s: BulwarkState): Tower | null {
   let best: Tower | null = null;
-  const worth = (t: Tower) => t.spent + (t.kind === "bait" ? 400 : 0);
+  const worth = (t: Tower) => t.spent + (t.kind === "bait" ? 400 : t.kind === "mine" ? 200 : 0);
   for (const t of s.towers) if (!best || worth(t) > worth(best) || (worth(t) === worth(best) && t.id < best.id)) best = t;
   return best;
 }
@@ -1505,7 +1609,7 @@ function walk(s: BulwarkState, c: Creep): boolean {
     let near: Tower | null = null;
     let nearD = Infinity;
     // Bait first, whatever else is near.
-    const baited = wild(s) && s.towers.some((t) => t.kind === "bait" && hexDistance(t.row * COLS + t.col, hex) <= SMASH_REACH);
+    const baited = siege(s) && s.towers.some((t) => t.kind === "bait" && hexDistance(t.row * COLS + t.col, hex) <= SMASH_REACH);
     for (const t of s.towers) {
       const cell = t.row * COLS + t.col;
       if (hexDistance(cell, hex) > SMASH_REACH || (baited && t.kind !== "bait")) continue;
@@ -1568,19 +1672,22 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
   if (input.cmd === "build") {
     const cost = costOf(s, kind, 1);
     const cell = input.row * COLS + input.col;
-    if (!wild(s) && !BULWARK_TOWERS.includes(kind)) return refuse("Only in Wild");
-    if (!BULWARK_BUILD_ON_ROAD[s.rules.mode] && s.road.includes(cell)) return refuse("That's the road");
+    const lock = lockOf(s, kind);
+    if (lock) return refuse(lock);
+    const onRoad = waysOf(s).road[cell] === 1;
+    if (onRoad && !BULWARK_BUILD_ON_ROAD[s.rules.mode] && !BULWARK_ROAD_KINDS.includes(kind)) return refuse("Only walls and spikes go on the road");
+    if (kind === "trap" && !onRoad) return refuse("Spikes go on the road");
     if (standing) return refuse("Something is there");
     if (!mayBuild(s, seat, cell)) return refuse(`That's ${who(s.zones[cell]! % s.seats)}'s side`);
     if (purse(s, seat) < cost) return refuse("Not enough gold");
-    if (siege(s)) {
+    if (kind !== "trap" && (siege(s) || onRoad)) {
       if (trodden(s, cell)) return refuse("Something is in the way");
-      if (waysOf(s).road[cell] && !leavesAWay(s, cell)) return refuse("That would close the way");
+      if (onRoad && !leavesAWay(s, cell)) return refuse("That would close the way");
     }
     earn(s, seat, -cost);
     const hp = hpAt(s, kind, 1);
     s.towers.push({ id: s.nextId++, kind, col: input.col, row: input.row, level: 1, cool: 0, spent: cost, seat, aim: 27000, hp, maxHp: hp });
-    if (siege(s)) groundChanged(s);
+    if (shiftsGround(s, kind)) groundChanged(s);
     say(s, "built", x, y, { seat, tone: TOWERS[kind].tone, level: 1 });
   } else if (input.cmd === "upgrade") {
     if (!standing) return refuse("Nothing there");
@@ -1595,7 +1702,7 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     const hp = hpAt(s, standing.kind, standing.level);
     standing.hp += hp - standing.maxHp;
     standing.maxHp = hp;
-    if (siege(s)) groundChanged(s);
+    if (shiftsGround(s, standing.kind)) groundChanged(s);
     say(s, "upgraded", x, y, { seat, amount: standing.level, tone: TOWERS[standing.kind].tone, level: standing.level });
   } else if (input.cmd === "sell") {
     if (!standing) return refuse("Nothing there");
@@ -1605,7 +1712,7 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     const back = sellValue(standing, s);
     earn(s, seat, back);
     s.towers = s.towers.filter((t) => t !== standing);
-    if (siege(s)) groundChanged(s);
+    if (shiftsGround(s, standing.kind)) groundChanged(s);
     say(s, "sold", x, y, { seat, amount: back, text: `+${back}` });
   }
 }
@@ -1648,7 +1755,14 @@ function grumble(s: BulwarkState) {
 
 function hurt(s: BulwarkState, c: Creep, dmg: number, piercing: boolean, seat: number) {
   if (c.hp <= 0) return;
-  const through = piercing ? dmg : Math.max(1, dmg - CREEPS[c.kind].armour * 2);
+  if ((c.shield ?? 0) > 0) {
+    c.shield!--;
+    if (!c.shield) say(s, "unshield", c.x, c.y, { tone: "cyan" });
+    return;
+  }
+  // An armoured elite: five more armour, and lightning still goes straight through.
+  const armour = CREEPS[c.kind].armour + (c.elite === "armoured" ? 5 : 0);
+  const through = piercing ? dmg : Math.max(1, dmg - armour * 2);
   c.hp -= through;
   if (c.hp <= 0) {
     earn(s, seat, c.bounty + (c.pouch ?? 0));
@@ -1686,6 +1800,8 @@ function heroTick(s: BulwarkState, hexes: Map<Creep, number>) {
 
 /** Wild: healers patch up everything on their hex and the six around it, a twentieth of what it can take, every second. */
 function healTick(s: BulwarkState, hexes: Map<Creep, number>) {
+  // Regenerating elites: a fiftieth of what's in them back every second.
+  if (s.tick % RATE === 0) for (const c of s.creeps) if (c.elite === "regen" && c.hp > 0 && c.hp < c.max) c.hp = Math.min(c.max, c.hp + Math.max(1, Math.floor(c.max / 50)));
   for (const healer of s.creeps) {
     if (healer.kind !== "healer" || healer.hold > 0 || healer.hp <= 0) continue;
     const home = hexes.get(healer)!;
@@ -1770,7 +1886,7 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
   }
 
   // The towers.
-  const by = wild(s) ? towersByCell(s) : undefined;
+  const by = wild(s) || s.towers.some((t) => t.kind === "beacon") ? towersByCell(s) : undefined;
   const traitorRand = s.rules.crew === "traitor" && s.traitor >= 0 ? nextRandom(s) : null;
   for (const t of s.towers) {
     if (t.cool > 0) {
@@ -1787,6 +1903,20 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
     const hit = (c: Creep, dmg: number, piercing: boolean) => {
       if (!misses) hurt(s, c, dmg, piercing, t.seat);
     };
+    if (t.kind === "trap") {
+      // Spikes: everything walking over the hex, at once.
+      let any = false;
+      for (const c of s.creeps) {
+        if (c.kind === "flyer" || c.hp <= 0 || c.under || hexes.get(c) !== home) continue;
+        any = true;
+        hit(c, level.dmg, false);
+      }
+      if (any) {
+        t.cool = level.cool;
+        say(s, "spikes", tx, ty, { tone: TOWERS.trap.tone, level: t.level });
+      }
+      continue;
+    }
     if (t.kind === "frost") {
       let any = false;
       for (const c of s.creeps) {
@@ -1920,7 +2050,13 @@ const crew = (s: BulwarkState) => s.scores.reduce((sum, n) => sum + n, 0);
 
 function buildOf(s: BulwarkState): ArcadeBuild {
   const by = towersByCell(s);
-  const shop: ArcadeBuild["shop"] = (wild(s) ? BULWARK_WILD_TOWERS : BULWARK_TOWERS).map((key) => ({ key, label: TOWERS[key].label, cost: costOf(s, key, 1), hint: TOWERS[key].hint, range: TOWERS[key].levels[0].range, tone: TOWERS[key].tone }));
+  const open = shopKinds(s);
+  // What isn't in this game is still shown, locked, with where to find it (Original shows only its own).
+  const listed = s.rules.mode === "original" ? open : BULWARK_SIEGE_TOWERS;
+  const shop: ArcadeBuild["shop"] = listed.map((key) => {
+    const lock = open.includes(key) ? undefined : lockOf(s, key);
+    return { key, label: TOWERS[key].label, cost: costOf(s, key, 1), hint: TOWERS[key].hint, range: TOWERS[key].levels[0].range, tone: TOWERS[key].tone, ...(BULWARK_ROAD_KINDS.includes(key) ? { road: true } : {}), ...(lock ? { locked: lock } : {}) };
+  });
   if (s.hero) shop.push({ key: "ryan", label: "Ryan", cost: 0, hint: "Not a tower: Ryan himself. Pick him, then tap where he should go. He hits everything on his hex and the six around it.", range: 1, tone: "gold" });
   const named = <K extends string>(table: Record<K, { label: string; hint: string; tone: string }>, key: K) => ({ key, ...table[key] });
   return {
@@ -1989,7 +2125,7 @@ function view(s: BulwarkState): ArcadeView {
   // Walkers first, flyers over them, the ones nearest the gate on top.
   for (const c of [...s.creeps].sort((a, b) => Number(a.kind === "flyer") - Number(b.kind === "flyer") || a.d - b.d)) {
     const { x, y } = c;
-    const mark = c.under ? "under" : c.name ? "nemesis" : c.slow > 0 ? "slowed" : undefined;
+    const mark = c.under ? "under" : c.name ? "nemesis" : c.elite ? "elite" : c.slow > 0 ? "slowed" : undefined;
     things.push({
       id: c.id,
       kind: `creep:${c.kind}`,
@@ -2000,7 +2136,7 @@ function view(s: BulwarkState): ArcadeView {
       health: Math.max(0, Math.round((c.hp * 1000) / c.max)),
       ...(mark ? { mark } : {}),
       ...(c.under ? { ghost: true } : {}),
-      ...(c.name ? { label: c.name, level: c.rank } : {}),
+      ...(c.name ? { label: c.name, level: c.rank } : c.elite ? { label: BULWARK_ELITE[c.elite].label, ...((c.shield ?? 0) > 0 ? { level: c.shield } : {}) } : {}),
       ...(c.owner !== undefined ? { seat: c.owner } : {}),
     });
   }
@@ -2105,6 +2241,43 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
   const wantUpgrades = s.towers.length >= 5 + Math.floor(s.wave / 2) || s.towers.length >= BULWARK_BOT_UPGRADE_AT;
   // Siege: a dart's worth kept back, for road being laid.
   const reserve = siege(s) ? costOf(s, "dart", 1) : 0;
+  // The rest of the shop, once it knows what it's doing: spikes where every wave passes, a mine
+  // early on, a beacon in among its towers.
+  if (skill >= 0.5 && mine.length >= 4 && s.towers.length < BULWARK_BOT_MAX_TOWERS) {
+    const count = (k: TowerKind) => mine.filter((t) => t.kind === k).length;
+    const open = (cell: number) => !towerAt(s, cell % COLS, Math.floor(cell / COLS)) && mayBuild(s, seat, cell);
+    const pickCell = (cells: number[], score: (cell: number) => number) => {
+      let best = -1;
+      let bestScore = 0;
+      for (const cell of cells) {
+        const n = score(cell) + rand() * (1.2 - skill);
+        if (n > bestScore) (bestScore = n), (best = cell);
+      }
+      return best;
+    };
+    // Only what it wants and can pay for is looked for a place for.
+    const can = (k: TowerKind) => !lockOf(s, k) && gold >= costOf(s, k, 1) + reserve;
+    const fighters = () => s.towers.filter((t) => levelOf(t).dmg > 0 && levelOf(t).range > 0).map((t) => t.row * COLS + t.col);
+    const allCells = () => Array.from({ length: COLS * ROWS }, (_, c) => c);
+    let cell = -1;
+    let k: TowerKind = "mine";
+    if (count("mine") < 1 + Math.floor(s.wave / 12) && s.wave >= 2 && s.wave <= 24 && can("mine")) {
+      const nearRoad = new Uint8Array(COLS * ROWS);
+      for (const r of roads) for (const n of [r, ...around(r)]) nearRoad[n] = 1;
+      cell = pickCell(allCells().filter((c) => !nearRoad[c] && open(c)), () => 1);
+    }
+    if (cell < 0 && count("trap") < Math.floor(mine.length / 6) && can("trap")) {
+      const f = fighters();
+      k = "trap";
+      cell = pickCell(roads.filter((c) => c !== s.exit && !s.entries.includes(c) && open(c) && !trodden(s, c)), (c) => traffic[c]! * 4 + f.filter((x) => hexDistance(x, c) <= 2).length);
+    }
+    if (cell < 0 && count("beacon") < Math.floor(mine.length / 8) && can("beacon")) {
+      const f = new Set(fighters());
+      k = "beacon";
+      cell = pickCell(allCells().filter((c) => !isRoad[c] && open(c)), (c) => { const n = around(c).filter((x) => f.has(x)).length; return n >= 3 ? n : 0; });
+    }
+    if (cell >= 0) return act("build", cell % COLS, Math.floor(cell / COLS), k);
+  }
   if (!wantUpgrades && gold >= costOf(s, kind, 1) + reserve) {
     const range = TOWERS[kind].levels[0].range;
     let best = -1;
@@ -2248,17 +2421,20 @@ export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = 
       "Every wave you hold pays gold, more each time. Every tower can be upgraded twice, and sold for 70% of what went into it.",
       "The field is hexes, and every tower's reach is counted in them. Waves come in by every way in, round and round.",
       "Every tenth wave is a boss. Flyers ignore the roads, and mortars cannot hit them.",
+      "Besides towers: walls block a hex of road so the waves walk the long way round (never closing the last way), spikes on the road stab whatever walks over them, a gold mine pays every wave, and a beacon makes the towers round it hit harder.",
       ...(rules.mode === "siege" || rules.mode === "wild"
         ? [
             `${rules.mode === "wild" ? "Wild is Siege and more. " : "Siege: "}Towers may go on the road too, so long as every way in keeps a way to the gate.`,
             "Brutes and bosses smash towers they pass, and go straight through one in their way when that is quicker than going round. A tower knocked down is gone, with nothing back.",
             "Grunts lay new road where it gives them a cheaper way down, a hex at a time. Anything can walk it, and you can build on it.",
+            "Bait, off the road near where brutes walk, draws them off to smash it instead.",
           ]
         : []),
       ...(rules.mode === "wild"
         ? [
             "New creeps: saboteurs tunnel under where towers reach, healers patch up what is near them, bridgers lay planks of road fast, gremlins steal gold from your richest tower, and splitters burst in two.",
-            "Bait lures smashers and gremlins; walls are cheap and block a hex. Towers beside each other work together: frost and tesla shatter, a mortar spotted by a sniper reaches further, and a pack of darts shoots faster.",
+            "From wave 8 some creeps are elites: shielded, armoured, swift or regenerating, and worth twice the gold.",
+            "Bait lures smashers and gremlins. Towers beside each other work together: frost and tesla shatter, a mortar spotted by a sniper reaches further, and a pack of darts shoots faster.",
             "Ryan himself walks the walls: send him where it's worst. He grumbles.",
             "Some waves bring weather: an earthquake, fog, a gold rush, or Ryan's mum. After every boss, pick one of three mutators. Whatever gets through comes back next wave with a name, and a hat.",
           ]

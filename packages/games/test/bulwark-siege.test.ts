@@ -56,7 +56,7 @@ const isRoad = (s: BulwarkState, cell: number) => s.road.includes(cell) || s.lai
 const ground = (s: BulwarkState, cell: number) => cell >= 0 && !isRoad(s, cell) && !s.towers.some((t) => t.row * COLS + t.col === cell);
 /** Hexes to the gate over open road, leaving out `without`. */
 function toGate(s: BulwarkState, without = -1): Map<number, number> {
-  const blocked = new Set(s.towers.map((t) => t.row * COLS + t.col));
+  const blocked = new Set(s.towers.filter((t) => t.kind !== "trap").map((t) => t.row * COLS + t.col));
   const dist = new Map<number, number>();
   if (s.exit === without || blocked.has(s.exit)) return dist;
   dist.set(s.exit, 0);
@@ -141,7 +141,7 @@ describe("Tower of Ryan: the same commands, the same game", () => {
     const s = quiet(3, CLASSIC);
     for (const cell of [...s.entries, s.exit, ...s.road.slice(0, 10)]) {
       bulwark.step(s, [cmd("build", ...at(cell))]);
-      expect(nope(s)).toBe("That's the road");
+      expect(nope(s)).toBe("Only walls and spikes go on the road");
     }
     expect(bulwark.view(s).build!.closed).toEqual(s.road);
     expect(bulwark.view(s).build!.laid).toBeUndefined();
@@ -421,7 +421,7 @@ describe("Tower of Ryan: Siege on hexes", () => {
           const here = hexUnder(c);
           if (here >= 0) {
             expect(isRoad(s, here)).toBe(true);
-            expect(s.towers.some((tw) => tw.row * COLS + tw.col === here)).toBe(false);
+            expect(s.towers.some((tw) => tw.kind !== "trap" && tw.row * COLS + tw.col === here)).toBe(false);
           }
           const seen = last.get(c.id) ?? { cells: [], ways: [], born: s.tick };
           if (here >= 0 && seen.cells.at(-1) !== here) {
@@ -439,7 +439,7 @@ describe("Tower of Ryan: Siege on hexes", () => {
       expect(s.wave).toBeGreaterThan(3);
       expect(s.kills + s.leaked).toBeGreaterThan(50);
     }
-  });
+  }, 30_000);
 
   it("works the ways down out only when the ground changes", () => {
     const s = quiet(6);

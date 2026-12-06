@@ -1,0 +1,250 @@
+// Tower of Ryan's structures: walls and spikes on the road (in Classic too), gold mines, beacons,
+// bait in Siege; and Wild's elites. Each is checked on a field held quiet, then whole games with
+// them in are played by the computer player and played back.
+import { describe, expect, it } from "vitest";
+import { mulberry32 } from "@journey-to-code/rules";
+import {
+  BULWARK_CLASSIC_TOWERS,
+  BULWARK_CREEPS,
+  BULWARK_ELITE_FROM,
+  BULWARK_HEX,
+  BULWARK_PRESETS,
+  BULWARK_ROAD_KINDS,
+  BULWARK_SIEGE_TOWERS,
+  BULWARK_TOWERS,
+  bulwark,
+  hexNeighbours,
+  recorder,
+  replay,
+  verifyScore,
+  type BulwarkInput,
+  type BulwarkRules,
+  type BulwarkState,
+  type CreepKind,
+} from "../src/index.js";
+
+const { cols: COLS, width: HEX_W, rowStep: ROW_STEP, left: LEFT, top: TOP } = BULWARK_HEX;
+const preset = (id: string) => BULWARK_PRESETS.find((p) => p.id === id)!;
+const CLASSIC = preset("standard");
+const SIEGE = preset("siege");
+const WILD = preset("wild");
+let n = 0;
+const cmd = (c: BulwarkInput["cmd"], col = 0, row = 0, kind: BulwarkInput["kind"] = "dart"): BulwarkInput => ({ n: ++n, cmd: c, col, row, kind });
+const at = (cell: number): [number, number] => [cell % COLS, Math.floor(cell / COLS)];
+const mid = (cell: number): [number, number] => [LEFT + HEX_W * (cell % COLS) + (Math.floor(cell / COLS) & 1 ? HEX_W / 2 : 0), TOP + ROW_STEP * Math.floor(cell / COLS)];
+const isRoad = (s: BulwarkState, cell: number) => s.road.includes(cell) || s.laid.includes(cell);
+const ground = (s: BulwarkState, cell: number) => cell >= 0 && !isRoad(s, cell) && !s.towers.some((t) => t.row * COLS + t.col === cell);
+const nope = (s: BulwarkState) => s.events.find((e) => e.kind === "nope")?.text;
+const built = (s: BulwarkState, cell: number) => s.towers.find((t) => t.row * COLS + t.col === cell);
+
+function quiet(rules: BulwarkRules, seed = 1) {
+  const s = bulwark.newGame(bulwark.normalize(rules), 1, seed) as BulwarkState;
+  bulwark.step(s, []);
+  s.next!.at = 1e9;
+  s.next!.weather = null;
+  s.bank = 100_000;
+  s.hero = null;
+  return s;
+}
+function walker(s: BulwarkState, kind: CreepKind, cell: number, hp = 1e7) {
+  const [x, y] = mid(cell);
+  const c = { id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty: 5, x, y, door: 0, fx: x, fy: y, to: cell, part: HEX_W, hold: 0, smash: BULWARK_CREEPS[kind].smash };
+  s.creeps.push(c);
+  return c as BulwarkState["creeps"][number];
+}
+const beside = (s: BulwarkState, road: number) => hexNeighbours(road).find((c) => ground(s, c))!;
+const run = (s: BulwarkState, ticks: number, until?: () => boolean) => {
+  for (let t = 0; t < ticks && !until?.(); t++) bulwark.step(s, []);
+};
+/** A road hex a wall may close, with another way round it (on a field with more than one road). */
+function closable(s: BulwarkState): number | undefined {
+  for (const cell of s.road) {
+    if (cell === s.exit || s.entries.includes(cell)) continue;
+    bulwark.step(s, [cmd("build", ...at(cell), "wall")]);
+    if (built(s, cell)) {
+      bulwark.step(s, [cmd("sell", ...at(cell))]);
+      return cell;
+    }
+  }
+  return undefined;
+}
+
+describe("Tower of Ryan: what there is to build", () => {
+  it("shops walls, spikes, mines and beacons in Classic, bait locked; everything in Siege; only the towers in Original", () => {
+    const shop = (r: BulwarkRules) => bulwark.view(quiet(r)).build!.shop;
+    expect(shop(CLASSIC).filter((i) => !i.locked).map((i) => i.key)).toEqual(BULWARK_CLASSIC_TOWERS);
+    expect(shop(CLASSIC).find((i) => i.key === "bait")!.locked).toBeTruthy();
+    expect(shop(SIEGE).filter((i) => !i.locked).map((i) => i.key)).toEqual(BULWARK_SIEGE_TOWERS);
+    expect(shop(preset("original")).map((i) => i.key)).toEqual(BULWARK_TOWERS);
+    for (const i of shop(SIEGE)) expect(Boolean(i.road)).toBe(BULWARK_ROAD_KINDS.includes(i.key as never));
+    // Every hint says where it goes.
+    for (const i of shop(SIEGE).filter((i) => !BULWARK_TOWERS.includes(i.key as never))) expect(i.hint).toMatch(/road|Build it/);
+  });
+
+  it("lets only walls and spikes on Classic's road, and a wall never closes the last way", () => {
+    const s = quiet(CLASSIC, 3);
+    const road = s.paths[0]![5]!;
+    bulwark.step(s, [cmd("build", ...at(road), "dart")]);
+    expect(nope(s)).toBe("Only walls and spikes go on the road");
+    bulwark.step(s, [cmd("build", ...at(beside(s, road)), "trap")]);
+    expect(nope(s)).toBe("Spikes go on the road");
+    bulwark.step(s, [cmd("build", ...at(road), "trap")]);
+    expect(built(s, road)?.kind).toBe("trap");
+    // Every way in has only one way down if there is one road: a wall anywhere on it is refused.
+    const one = quiet(CLASSIC, 3);
+    if (one.paths.length === 1) {
+      bulwark.step(one, [cmd("build", ...at(one.paths[0]![5]!), "wall")]);
+      expect(nope(one)).toBe("That would close the way");
+    }
+  });
+
+  it("walls send Classic's walkers the long way round, and leave Classic's ways alone until one goes up", () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const s = quiet(CLASSIC, seed);
+      expect(s.ways).toBe(0);
+      bulwark.step(s, [cmd("build", ...at(beside(s, s.paths[0]![4]!)), "dart")]);
+      expect(s.ways).toBe(0);
+      const cell = closable(s);
+      if (cell === undefined) continue;
+      bulwark.step(s, [cmd("build", ...at(cell), "wall")]);
+      expect(s.ways).toBeGreaterThan(0);
+      const entry = s.entries.find((e) => e !== cell)!;
+      const c = walker(s, "grunt", entry);
+      const stepped: number[] = [];
+      run(s, 4000, () => !s.creeps.includes(c) || (stepped.push(c.to), false));
+      expect(stepped).not.toContain(cell);
+      expect(s.creeps.includes(c)).toBe(false);
+      return;
+    }
+    throw new Error("no Classic field with a road a wall can close");
+  });
+});
+
+describe("Tower of Ryan: spikes, mines, beacons and bait", () => {
+  it("spikes are walked over, not round, and stab every walker on them but not flyers", () => {
+    const s = quiet(SIEGE, 2);
+    const p = s.paths[0]!;
+    const spot = p[6]!;
+    bulwark.step(s, [cmd("build", ...at(spot), "trap")]);
+    expect(built(s, spot)?.kind).toBe("trap");
+    const a = walker(s, "runner", p[5]!, 5000);
+    const b = walker(s, "swarm", p[5]!, 5000);
+    const f = walker(s, "flyer", p[5]!, 5000);
+    const trodden: number[] = [];
+    run(s, 1200, () => (trodden.push(a.to), false));
+    expect(trodden).toContain(spot);
+    expect(a.hp).toBeLessThan(5000);
+    expect(b.hp).toBeLessThan(5000);
+    expect(f.hp).toBe(5000);
+  });
+
+  it("a gold mine pays whoever built it at the end of every wave, more each level", () => {
+    const s = quiet(CLASSIC);
+    const spot = beside(s, s.paths[0]![8]!);
+    bulwark.step(s, [cmd("build", ...at(spot), "mine")]);
+    expect(built(s, spot)?.kind).toBe("mine");
+    // A wave seen off: the mine's gold comes with it, as a "mined" event over the mine.
+    const mined: number[] = [];
+    s.wave = 3;
+    s.next!.at = s.tick + 1;
+    const before = s.bank;
+    run(s, 2, () => s.events.some((e) => e.kind === "mined"));
+    for (const e of s.events) if (e.kind === "mined") mined.push(e.amount!);
+    expect(s.bank - before).toBeGreaterThanOrEqual(12);
+    expect(mined.length).toBeGreaterThan(0);
+    expect(mined).toEqual([12]);
+  });
+
+  it("a beacon makes the towers beside it hurt more", () => {
+    const hurtBy = (withBeacon: boolean) => {
+      const s = quiet(SIEGE, 4);
+      const p = s.paths[0]!;
+      const spot = beside(s, p[7]!);
+      bulwark.step(s, [cmd("build", ...at(spot), "dart")]);
+      if (withBeacon) {
+        const next = hexNeighbours(spot).find((c) => ground(s, c))!;
+        bulwark.step(s, [cmd("build", ...at(next), "beacon")]);
+        expect(built(s, next)?.kind).toBe("beacon");
+      }
+      const c = walker(s, "brute", p[7]!, 1e7);
+      c.smash = 0;
+      c.hold = 1e9;
+      run(s, 300);
+      return 1e7 - c.hp;
+    };
+    const plain = hurtBy(false);
+    const lit = hurtBy(true);
+    expect(plain).toBeGreaterThan(0);
+    expect(lit).toBeGreaterThan(plain);
+  });
+
+  it("bait draws Siege's brutes off to smash it", () => {
+    const s = quiet(SIEGE, 5);
+    const p = s.paths[0]!;
+    const spot = beside(s, p[8]!);
+    bulwark.step(s, [cmd("build", ...at(spot), "bait")]);
+    expect(built(s, spot)?.kind).toBe("bait");
+    const hp = built(s, spot)!.hp;
+    walker(s, "brute", p[5]!);
+    run(s, 2000, () => (built(s, spot)?.hp ?? 0) < hp);
+    expect((built(s, spot)?.hp ?? 0) < hp).toBe(true);
+  });
+});
+
+describe("Tower of Ryan: Wild's elites", () => {
+  it("come only in Wild, from their wave, worth twice the gold, named on the field", () => {
+    const tally = (rules: BulwarkRules) => {
+      const s = quiet(rules, 7);
+      s.wave = BULWARK_ELITE_FROM + 20;
+      let elites = 0;
+      for (let i = 0; i < 200; i++) {
+        s.creeps = [];
+        s.queue = [{ at: s.tick + 1, kind: "grunt" }] as never;
+        bulwark.step(s, []);
+        bulwark.step(s, []);
+        const c = s.creeps[0];
+        if (c?.elite) {
+          elites++;
+          const thing = bulwark.view(s).things.find((t) => t.id === c.id)!;
+          expect(thing.label).toBeTruthy();
+          expect(thing.mark).toBe("elite");
+        }
+      }
+      return elites;
+    };
+    expect(tally(SIEGE)).toBe(0);
+    const w = tally(WILD);
+    expect(w).toBeGreaterThan(20);
+    expect(w).toBeLessThan(120);
+  });
+
+  it("a shielded elite shrugs off its first hits", () => {
+    const s = quiet(WILD, 8);
+    const p = s.paths[0]!;
+    bulwark.step(s, [cmd("build", ...at(beside(s, p[7]!)), "dart")]);
+    const c = walker(s, "grunt", p[7]!, 1e6);
+    c.elite = "shielded";
+    c.shield = 4;
+    c.hold = 1e9;
+    run(s, 400, () => c.hp < 1e6);
+    expect(c.shield).toBe(0);
+  });
+});
+
+describe("Tower of Ryan: whole games with all of it, played again", () => {
+  for (const id of ["standard", "siege", "wild"]) {
+    it(`plays ${id}, the computer building the lot, the same from its commands alone`, () => {
+      const rules = preset(id);
+      const state = bulwark.newGame(rules, 1, 41) as BulwarkState;
+      const rand = mulberry32(41);
+      const rec = recorder(bulwark, 1);
+      for (let t = 0; t < bulwark.rate * 60 * 7 && !bulwark.summary(state).over; t++) bulwark.step(state, rec.tick([bulwark.bot(state, 0, { skill: 0.8, sloppy: 0 }, rand)]));
+      const kinds = new Set(state.towers.map((t) => t.kind));
+      expect(kinds.has("trap") || kinds.has("mine")).toBe(true);
+      expect(replay(bulwark, rules, 1, 41, rec.log)).toEqual(state);
+      expect(verifyScore(bulwark, rules, 1, 41, rec.log, bulwark.summary(state).score)).toBe(true);
+      // Nothing walked through a wall, and nothing stood on anything but road.
+      for (const c of state.creeps) if (c.kind !== "flyer" && c.to >= 0) expect(isRoad(state, c.to)).toBe(true);
+    });
+  }
+});

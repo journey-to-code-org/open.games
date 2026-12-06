@@ -124,7 +124,11 @@ export interface ArcadeBuild {
   bank: number;
   /** How many more can get through before the game is lost. */
   lives: number;
-  shop: { key: string; label: string; cost: number; hint: string; range: number; tone: string }[];
+  /**
+   * `road`: it may go on the road (walls, spikes) even where nothing else may. `locked`: not in this
+   * game, and why (shown, so players know it is there to be had elsewhere).
+   */
+  shop: { key: string; label: string; cost: number; hint: string; range: number; tone: string; road?: boolean; locked?: string }[];
   built: { id: number; col: number; row: number; key: string; label: string; level: number; maxLevel: number; /** What the next level costs, or null at the top. */ upgrade: number | null; sell: number; range: number; seat: number; /** What is left of it, 0 to 1000, when it has been hurt. */ health?: number; /** What it makes with the towers beside it, by name ("Shatter"). */ combo?: string }[];
   /** Road laid since the game began (squares, as row × cols + col), for a game whose foes lay it (Tower of Ryan's Siege). */
   laid?: number[];

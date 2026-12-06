@@ -147,6 +147,15 @@ A Siege game's `closed` is empty: any hex may be tried, and the game says why no
 - **Mutators**: after every boss wave is held, three of `BULWARK_MUTATORS` are on offer (`build.offer`, an `offer` event). `pick` takes one; if none is picked by the next boss, the first is taken. What is in force is in `build.mutators`.
 - **The nemesis**: the first creep through the gate (not a boss, splitling or mum) comes back at the head of the next wave with a name (`label` on the thing, `mark: "nemesis"`, and the `boss` bar when no boss is on), more in it and more bounty for every time it got through (`level`). Killed, it is gone (`nemesis-down`).
 
+**Structures (0.1.52).** Besides the five towers that shoot, every mode but the Original has walls, spikes (`trap`), gold mines and beacons, and Siege and Wild have bait too (`BULWARK_CLASSIC_TOWERS`, `BULWARK_SIEGE_TOWERS`). The shop lists them all; one not in this game has `locked` (why, and where to find it), and walls and spikes have `road: true`.
+
+- **Walls and spikes go on the road in Classic too** (`BULWARK_ROAD_KINDS`), and nothing else does there. A wall blocks its hex, so the waves walk another way, and can't go where it would close the last way in. Spikes block nothing: everything that walks over the hex is stabbed (`spikes` event), flyers excepted. Spikes go only on road.
+- **A gold mine** pays its builder at the end of every wave held (`extra`: 12, 22, 36; a `mined` event over it). Gremlins think it 200 richer than it is.
+- **A beacon** makes every tower on the six hexes round it do more damage (`extra`: 20%, 32%, 48%; the best beacon counts).
+- **Bait** now works in Siege as in Wild.
+
+**Elites (Wild, 0.1.52).** From wave 8 (`BULWARK_ELITE_FROM`), one creep in 25, and one more in 100 each wave up to one in three, is an elite (`elite`, `mark: "elite"`, its name in `label`), worth twice the gold: shielded (shrugs off its first four hits; `level` is how many are left, an `unshield` event when it's gone), armoured (five more armour, 30% more in it), swift (40% faster) or regenerating (a fiftieth back every second, 30% more in it). Not bosses, mums, splitlings or the nemesis.
+
 **Ascension** (`ascension`, 0 to 10, any mode but the Original): levels of handicap, each on top of those below (`BULWARK_ASCENSION`). Reaching wave 30 sets `cleared` and says so (`cleared`, with the level in `amount`); the screen keeps the highest cleared.
 
 **The daily run**: rules with a `day` ("2026-12-06") play that day's field and waves whatever seed they are given (`bulwarkDailySeed`); `bulwarkDaily(day)` gives the day's rules. A leaderboard keyed by rules then ranks everybody's runs of that day together.
