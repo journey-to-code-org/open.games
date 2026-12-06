@@ -1,9 +1,61 @@
-# Design changes: Tower of Ryan (`bulwark`), Siege mode and more towers
+# Design changes: Tower of Ryan (`bulwark`)
 
-The calls made where the request left room, and why. The screen, the sounds and the mode picker
-are in open.parlor (its own `DESIGN-CHANGES.md` on the same branch name).
+The calls made where a request left room, and why, newest first. The screens and sounds are in
+open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
-## What was there
+## Hexes, more ways in, and roads that branch (0.1.49, branch `feat/bulwark-hex`)
+
+### The grid
+
+- **Pointy-topped hexes, "odd-r" offset rows** (`BULWARK_HEX`): 17 rows of 11, every odd row set half a hex right. Pointy-top fits a tall 6000 × 8000 field better than flat-top: rows stack 450 apart, so 17 rows fill the height with a margin, and 11 hexes 520 across (with the half-hex shift) fill the width to within 20 units.
+- **Every middle is a whole number**: x = 270 + 520·col (+ 260 on an odd row), y = 400 + 450·row. A true hex of radius 300 is 519.6 across. Rounding to 520 keeps the state's numbers whole (the arcade rule), and neighbours' middles stay 520 ± 1 apart in every direction.
+- **Cells keep their numbering** (row × 11 + col), and commands still send `col`, `row`, so the input and its `n` de-duplication are unchanged.
+- **Distance** is counted in hexes through axial co-ordinates (q = col − (row − (row & 1)) / 2, r = row): `(|dq| + |dr| + |dq + dr|) / 2`. `hexNeighbours` gives the six around a cell, and `hexAt(x, y)` the cell a point is in, worked out in whole numbers.
+- `BULWARK_GRID` is kept as a deprecated alias (cols 11, rows 17, cell 520) so code written for squares still compiles.
+
+### Roads
+
+- **Two or three ways in** on the top row (even odds), one gate on the bottom row near the middle.
+- **Each way in has its own band of columns across the top half** (two: columns 0–4 and 6–10; three: 0–2, 4–6, 8–10). Its road winds down inside the band. Bands are a column apart, so roads in neighbouring bands never touch, and each way in is its own pathway for at least its first several hexes (tested).
+- **Below a merging row** (6–8, by seed) the first road winds across the whole width to the gate. Each other road winds on until it meets a road already laid: a junction.
+- **Branches**: a straight drop of four rows from an even row with room either side may split round one hex into two lanes of exactly four steps each, meeting again (about a fifth of maps have one). Equal lanes mean the strictly-nearer walking rule uses both.
+- Checked over 500 seeds: every way in reaches the gate, roads are unbroken hex to hex, no cell is laid twice, and 46–77 road hexes leave over 100 to build on.
+
+### Movement, the same in both modes now
+
+- **Every walker steps hex to hex by the distance map**, always to a hex strictly nearer the gate. This used to be Siege only; Classic walkers followed `d` along a single road. With branches and junctions there is no one road to follow, so Classic uses the same rule. In Classic nothing can block a road, so the map never changes.
+- **Between equally near hexes** (the two lanes of a split), the choice is a hash of the creep's id and the hex it is on. That is deterministic, and spreads a wave over both lanes.
+- **Waves come in by each way in in turn** (`spawned` counts). Flyers fly straight from over their own way in to under the gate.
+- **Steps are exact.** A walker keeps where it set off from, the hex it is walking to, and how far along the 520-unit step it is. Its position is interpolated in whole numbers.
+
+### Combat in hexes
+
+- **Reach** is the hex distance from the tower's hex to the hex the creep is in. Ranges were converted from field units (old ÷ 520, rounded), then trimmed. Measuring to the creep's hex adds up to half a hex, and the first conversion made Classic far too easy: the computer player held past wave 50 on several seeds. Now: Dart 2/3/3, Mortar 3/3/4, Frost 2/2/3, Tesla 2/2/3, Sniper 6/6/7. Over 10 seeds the computer player reaches waves 13–35 in Classic (13–39 on squares) and 13–23 in Siege (13–24 before).
+- **Mortar splash** (`extra`): everything within 1 hex of the hex the shell lands on.
+- **Tesla**: jumps to the nearest creep not yet struck within **2 hexes** (`TESLA_HOP`); fewest hexes first, then nearest, then lowest id.
+- **Frost**: everything in reach, by hex.
+- **Siege smash reach** (`SMASH_REACH`): towers on the 6 hexes around the smasher's own.
+- Events now carry `level` (a tower's level) for the screen's sounds.
+
+### Building
+
+- **Classic**: never on any road hex, any way in, or the gate (always the rule; now over every road). Every way in has a route by construction (tested over 500 seeds).
+- **Siege**: on a road hex only if **every** way in, and every walker that can't smash, keeps a way to the gate. A hex on one way in's own road is refused even though the other ways in are still open (tested over 40 seeds). Roadworks and smashers' maps are the same as before, over six neighbours.
+- **The computer player** scores hexes by road hexes within reach, counted in hexes. Its limits (`BULWARK_BOT_UPGRADE_AT` 36, `BULWARK_BOT_MAX_TOWERS` 90) are unchanged.
+
+### What this changes for existing games
+
+- **Every map is new**, Classic included: the same seed lays different roads. A saved run is never played back after it is scored (the parlor verifies a run once, when it is sent), so nothing stored breaks. But best scores on the square map and the hex map now sit on the same board for the same rules.
+- The replay fixture was recorded again on this code (Standard, two-seat Grim, Siege), and is now a lock on this behaviour.
+
+### Not verified
+
+- Balance beyond the computer player's numbers above.
+- The 3-D board (three.js isn't installed here).
+
+## Siege mode and more towers (0.1.48)
+
+### What was there
 
 - **Enemies** (`CREEPS` in `bulwark.ts`): grunt, runner, swarm, brute, flyer, boss.
 - **Structures**: five towers (Dart, Mortar, Frost, Tesla, Sniper), three levels each. No other structures.
@@ -11,13 +63,13 @@ are in open.parlor (its own `DESIGN-CHANGES.md` on the same branch name).
 - **Waves**: `composeWave`, `startWave`, `spawn`, on a clock in `step`.
 - **Sounds**: the engine has none. It sends events (`built`, `shot`, `pop`, `leak`, `wave`…) and open.parlor's `arcade/screen.ts` plays a synthesised blip for each.
 
-## The mode
+### The mode
 
 - **Name: Siege.** `rules.mode` is `"classic"` or `"siege"`. Classic is the default, every existing preset is Classic, and rules saved before modes existed normalise to Classic.
 - Picked two ways wherever a game is set up: a **Siege preset** (Standard's numbers with 300 gold, since the waves are harder) and a **Mode** choice among the rule fields, so any preset can be played as Siege.
 - **Classic is untouched.** Every Siege rule is behind `siege(s)`. A test replays two Classic games recorded on the code before this change (the computer player's commands, logged) and checks they end tick for tick the same: wave, bank, lives, kills, leaks, scores, the random source's position.
 
-## Enemies that damage structures
+### Enemies that damage structures
 
 - **The flag is data**: `smash` on each kind in `CREEPS` (exported as `BULWARK_CREEPS`), the damage of one blow on wave 1, 0 for never. It grows 6% a wave like everything else. **Brutes (12) and bosses (60)** have it, the heavy melee kinds.
 - **Towers have hit points** in every mode (`hp` and `maxHp`, set by `hp` on each tower level: Dart 150/240/380, Mortar 260/400/620, Frost 180/290/450, Tesla 200/330/500, Sniper 160/260/400). Upgrading raises the most it can take and keeps the damage it has taken. Only Siege ever hurts one.
@@ -27,7 +79,7 @@ are in open.parlor (its own `DESIGN-CHANGES.md` on the same branch name).
   One blow every 90 ticks (1.5 s).
 - **A tower knocked down** is removed from `towers` (so from the view's `things` and `build.built`), the ground is marked changed so routes are worked out again, a `tower-down` event is sent, and **nothing is refunded**. A hurt tower **sells** for its usual 70% times the share of hit points left. Towers hold no sounds or timers of their own, so there is nothing else to clean up; the screen draws only what the view lists.
 
-## Road-building enemies and short cuts
+### Road-building enemies and short cuts
 
 The suggested reading was used.
 
@@ -37,7 +89,7 @@ The suggested reading was used.
 - **One crew at a time** (`BULWARK_ROAD_CREWS = 1`) across the field. With every grunt laying road at once, the first test games ended by wave 3 to 7, because a two-square cut skips a whole 10-square run of winding road and every tower beside it.
 - **Laid road** is ordinary road: anything walks it, it is drawn (`build.laid`, and `build.works` for the square being laid), and **the player may build on it** under the same rule as the first road. A tower on the square being laid stops the roadworks, and that is the computer player's answer to them too.
 
-### Routes
+#### Routes
 
 - In Siege a walker has a position and the square it is walking to, not a distance along the road. Flyers are as they were.
 - The routes are **shared maps** kept beside the state (a `WeakMap`, never in it), worked out again only when `ways` changes: a tower built, upgraded, sold or knocked down, or a square of road laid. They are never worked out per enemy per tick. The maps are:
@@ -49,7 +101,7 @@ The suggested reading was used.
   - *Flipping back and forth*: a walker only steps to a square strictly nearer the gate by its own map. It can turn back only when the ground has changed (tested).
   - *Walking through what it can't*: a walker steps only onto road. A non-smasher never steps onto a tower. A smasher steps onto a tower's square only once the tower is down (tested over long games with a player trying to wall the road).
 
-## How many towers (part 4)
+### How many towers (part 4)
 
 **There was no numeric limit on how many towers a player can build.** Not in total, not per kind, not per player, not in the engine, the server or the screen. What bounds it is room: every square that isn't road (Classic, 12 × 16 grid). The only numbers were the computer player's own. All of them are now named constants:
 
@@ -61,13 +113,13 @@ The suggested reading was used.
 
 The player's room was **not raised in Classic**. The only way would be a bigger grid or a shorter road, and either changes every Classic map, and so how Classic's enemies walk, which this change must not touch. In Siege the road is open to building too. On a single road every square is the only way down, so that adds no room by itself. It does where the waves' road makes a way round. Raising the player's limit for real would need a bigger field. That is a design question for Mikey, not something to guess.
 
-## Also
+### Also
 
 - The computer player in Siege covers laid road as well as the first road, and puts a dart where road is being laid.
 - `ArcadeBuild` gained optional `laid`, `works`, and `health` on a built tower. `ArcadeThing.health` is set on a hurt tower. Both appear only when there is something to say, so Classic's views are as they were.
 - `@journey-to-code/games` 0.1.47 → 0.1.48.
 
-## Not verified
+### Not verified
 
 - **Balance.** Over 11 seeds the computer player lasted to waves 13 to 24 in Siege against 13 to 39 in Classic. The numbers (blow strength, hit points, laying time, one crew) were tuned only against that bot, not against people.
 - Whether the routes *look* right on screen, and the sounds (open.parlor).

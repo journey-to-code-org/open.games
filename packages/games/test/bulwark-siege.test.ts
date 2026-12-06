@@ -1,6 +1,7 @@
-// Tower of Ryan's Siege mode, and what it must leave alone: Classic plays exactly as it did, the
-// waves lay road only where it is shorter, smashers hurt and knock down towers and go through one
-// only when that is quicker, nobody is ever stuck or walks where it can't, and the tower limits.
+// Tower of Ryan's Siege mode on hexes, and what Classic keeps: the waves lay road only where it is
+// shorter, smashers hurt and knock down towers and go through one only when that is quicker, a
+// tower never closes any way in's road to the gate, nobody is ever stuck or walks where it can't,
+// and the tower limits. Plus: the same commands play the same game, tick for tick.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { mulberry32 } from "@journey-to-code/rules";
@@ -9,62 +10,87 @@ import {
   BULWARK_BOT_UPGRADE_AT,
   BULWARK_BUILD_ON_ROAD,
   BULWARK_CREEPS,
-  BULWARK_GRID,
+  BULWARK_HEX,
   BULWARK_PRESETS,
   BULWARK_ROAD_REACH,
   BULWARK_ROAD_TICKS,
   bulwark,
+  hexAt,
+  hexDistance,
+  hexNeighbours,
   type BulwarkInput,
   type BulwarkState,
   type CreepKind,
   type TowerKind,
 } from "../src/index.js";
 
-const { cols: COLS, rows: ROWS, cell: CELL } = BULWARK_GRID;
+const { cols: COLS, rows: ROWS, width: HEX_W, rowStep: ROW_STEP, left: LEFT, top: TOP, radius: R } = BULWARK_HEX;
 const CLASSIC = BULWARK_PRESETS[0]!;
 const SIEGE = BULWARK_PRESETS.find((p) => p.id === "siege")!;
 let n = 0;
 const cmd = (c: BulwarkInput["cmd"], col = 0, row = 0, kind: TowerKind = "dart"): BulwarkInput => ({ n: ++n, cmd: c, col, row, kind });
 const nope = (s: BulwarkState) => s.events.find((e) => e.kind === "nope")?.text;
 const at = (cell: number): [number, number] => [cell % COLS, Math.floor(cell / COLS)];
-const mid = (cell: number) => [(cell % COLS) * CELL + CELL / 2, Math.floor(cell / COLS) * CELL + CELL / 2] as const;
+const mid = (cell: number): [number, number] => [LEFT + HEX_W * (cell % COLS) + (Math.floor(cell / COLS) & 1 ? HEX_W / 2 : 0), TOP + ROW_STEP * Math.floor(cell / COLS)];
+const ALL = Array.from({ length: COLS * ROWS }, (_, c) => c);
 /** A Siege game with the waves held off, so a test has the field to itself. */
-function quiet(seed = 1) {
-  const s = bulwark.newGame(bulwark.normalize(SIEGE), 1, seed);
+function quiet(seed = 1, rules = SIEGE) {
+  const s = bulwark.newGame(bulwark.normalize(rules), 1, seed);
   bulwark.step(s, []);
   s.next!.at = 1e9;
   s.bank = 100_000;
   return s;
 }
-/** A walker put down in the middle of road square `cell`, as Siege's walkers are. */
+/** A walker put down in the middle of road hex `cell`, as the game's walkers are. */
 function walker(s: BulwarkState, kind: CreepKind, cell: number, hp = 1e7) {
   const [x, y] = mid(cell);
-  const c = { id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty: 1, x, y, to: cell, hold: 0, smash: BULWARK_CREEPS[kind].smash };
+  const c = { id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty: 1, x, y, door: 0, fx: x, fy: y, to: cell, part: HEX_W, hold: 0, smash: s.rules.mode === "siege" ? BULWARK_CREEPS[kind].smash : 0 };
   s.creeps.push(c);
   return c;
 }
-/** The square a walker is standing in. */
-const squareUnder = (c: { x?: number; y?: number }) => (c.y! < 0 || c.y! >= ROWS * CELL ? -1 : Math.floor(c.y! / CELL) * COLS + Math.floor(c.x! / CELL));
+/** The hex a walker is standing in, or -1 off the field. */
+const hexUnder = (c: { x: number; y: number }) => (c.y < TOP - R || c.y > TOP + ROW_STEP * (ROWS - 1) + R ? -1 : hexAt(c.x, c.y));
 const isRoad = (s: BulwarkState, cell: number) => s.road.includes(cell) || s.laid.includes(cell);
-const ground = (s: BulwarkState, cell: number) => cell >= 0 && cell < COLS * ROWS && !isRoad(s, cell) && !s.towers.some((t) => t.row * COLS + t.col === cell);
-
-/** A square in the middle of a run of road across, with bare ground below it and either side of that. */
-function acrossRun(s: BulwarkState): number {
-  for (let i = 2; i < s.road.length - 2; i++) {
-    const c = s.road[i]!;
-    const [col, row] = at(c);
-    if (col < 2 || col > COLS - 3 || row > ROWS - 3) continue;
-    if (s.road[i - 1] !== c - 1 && s.road[i - 1] !== c + 1) continue;
-    if (s.road[i + 1] !== c - 1 && s.road[i + 1] !== c + 1) continue;
-    if (ground(s, c + COLS - 1) && ground(s, c + COLS) && ground(s, c + COLS + 1)) return c;
-  }
-  throw new Error("no run across with ground below");
+const ground = (s: BulwarkState, cell: number) => cell >= 0 && !isRoad(s, cell) && !s.towers.some((t) => t.row * COLS + t.col === cell);
+/** Hexes to the gate over open road, leaving out `without`. */
+function toGate(s: BulwarkState, without = -1): Map<number, number> {
+  const blocked = new Set(s.towers.map((t) => t.row * COLS + t.col));
+  const dist = new Map<number, number>();
+  if (s.exit === without || blocked.has(s.exit)) return dist;
+  dist.set(s.exit, 0);
+  const q = [s.exit];
+  for (let i = 0; i < q.length; i++) for (const x of hexNeighbours(q[i]!)) if (isRoad(s, x) && x !== without && !blocked.has(x) && !dist.has(x)) (dist.set(x, dist.get(q[i]!)! + 1), q.push(x));
+  return dist;
 }
+/**
+ * A road hex c on the first road with a way round it to lay: two hexes of bare ground g1, g2, side
+ * by side, g1 beside the hex before c and g2 beside the hex after it.
+ */
+function bypass(s: BulwarkState): { c: number; before: number; lane: [number, number] } {
+  const p = s.paths[0]!;
+  for (let i = 3; i < p.length - 3; i++) {
+    const [a, c, b] = [p[i - 1]!, p[i]!, p[i + 1]!];
+    for (const g1 of hexNeighbours(c)) {
+      for (const g2 of hexNeighbours(c)) {
+        if (g1 === g2 || !ground(s, g1) || !ground(s, g2) || hexDistance(g1, g2) !== 1) continue;
+        if (hexDistance(g1, a) !== 1 || hexDistance(g2, b) !== 1) continue;
+        // Only the road it is meant to join: nothing else beside the lane.
+        if ([g1, g2].some((g) => hexNeighbours(g).some((x) => isRoad(s, x) && ![a, c, b].includes(x)))) continue;
+        return { c, before: p[i - 2]!, lane: [g1, g2] };
+      }
+    }
+  }
+  throw new Error("no road with room round it");
+}
+const layLane = (s: BulwarkState, lane: readonly number[]) => {
+  s.laid.push(...lane);
+  s.ways++;
+};
 
-describe("Tower of Ryan: Classic is as it was", () => {
-  it("replays recorded Classic games tick for tick, with the same enemies doing the same things", () => {
-    // Recorded on the code before Siege existed: the computer player's commands, and how it ended.
-    const games = JSON.parse(readFileSync(new URL("./fixtures/bulwark-classic.json", import.meta.url), "utf8")) as {
+describe("Tower of Ryan: the same commands, the same game", () => {
+  it("replays recorded games tick for tick, from the commands alone", () => {
+    // Recorded on this code: the computer player's commands, and how it ended.
+    const games = JSON.parse(readFileSync(new URL("./fixtures/bulwark-replays.json", import.meta.url), "utf8")) as {
       preset: number;
       seats: number;
       seed: number;
@@ -88,64 +114,64 @@ describe("Tower of Ryan: Classic is as it was", () => {
         for (const e of s.events) {
           if (e.kind === "leak") leaks++;
           if (e.kind === "pop" || e.kind === "boss-down") pops++;
-          expect(["struck", "tower-down", "laid", "roadworks"]).not.toContain(e.kind);
+          if (BULWARK_PRESETS[g.preset]!.mode === "classic") expect(["struck", "tower-down", "laid", "roadworks"]).not.toContain(e.kind);
         }
-        for (const c of s.creeps) expect(c.x).toBeUndefined();
       }
       expect({ tick: s.tick, wave: s.wave, bank: s.bank, lives: s.lives, kills: s.kills, leaked: s.leaked, scores: s.scores, creeps: s.creeps.length, leaks, pops, rng: s.rng }).toEqual(g.end);
-      expect(s.laid).toEqual([]);
-      expect(s.ways).toBe(0);
-      expect(s.towers.every((t) => t.hp === t.maxHp)).toBe(true);
+      if (BULWARK_PRESETS[g.preset]!.mode === "classic") {
+        expect(s.laid).toEqual([]);
+        expect(s.ways).toBe(0);
+        expect(s.towers.every((t) => t.hp === t.maxHp)).toBe(true);
+      }
     }
   });
 
-  it("is the default, and rules saved before there were modes are Classic", () => {
+  it("is Classic by default, and rules saved before there were modes are Classic", () => {
     expect(bulwark.normalize(undefined).mode).toBe("classic");
     expect(bulwark.normalize({ id: "grim", name: "Grim", lives: 10, gold: 200, toughness: 125, interest: true }).mode).toBe("classic");
     expect(BULWARK_PRESETS.filter((p) => p.id !== "siege").every((p) => p.mode === "classic")).toBe(true);
     expect(bulwark.normalize({ id: "standard", mode: "siege" }).mode).toBe("siege");
     expect(bulwark.normalize({ id: "standard", mode: "lava" }).mode).toBe("classic");
-    expect(bulwark.fields.find((f) => f.key === "mode")).toBeTruthy();
     expect(bulwark.validate({ ...CLASSIC, mode: "lava" as never })).toHaveLength(1);
   });
 
-  it("still keeps towers off the road, and the road in the view closed", () => {
-    const s = bulwark.newGame(CLASSIC, 1, 3);
-    const [col, row] = at(s.road[6]!);
-    bulwark.step(s, [cmd("build", col, row)]);
-    expect(nope(s)).toBe("That's the road");
+  it("keeps Classic's towers off every road, and the roads in the view closed", () => {
+    const s = quiet(3, CLASSIC);
+    for (const cell of [...s.entries, s.exit, ...s.road.slice(0, 10)]) {
+      bulwark.step(s, [cmd("build", ...at(cell))]);
+      expect(nope(s)).toBe("That's the road");
+    }
     expect(bulwark.view(s).build!.closed).toEqual(s.road);
     expect(bulwark.view(s).build!.laid).toBeUndefined();
   });
 });
 
-describe("Tower of Ryan: Siege", () => {
+describe("Tower of Ryan: Siege on hexes", () => {
   it("lays road when a shorter way exists, and walks it", () => {
     const s = quiet(2);
-    // Put a grunt on each square of the road in turn until one sees a way down it could lay that is
-    // shorter than walking: on a road that winds there always is one.
-    let found: { here: number; grunt: ReturnType<typeof walker> } | null = null;
-    for (const here of s.road.slice(0, -1)) {
+    let grunt: ReturnType<typeof walker> | null = null;
+    let from = -1;
+    for (const here of s.road.filter((c) => c !== s.exit)) {
       const g = walker(s, "grunt", here);
       bulwark.step(s, []);
       if (g.plan?.length) {
-        found = { here, grunt: g };
+        grunt = g;
+        from = here;
         break;
       }
       s.creeps = [];
       s.events = [];
     }
-    expect(found).not.toBeNull();
-    const { grunt } = found!;
-    const plan = [...grunt.plan!];
+    expect(grunt).not.toBeNull();
+    const plan = [...grunt!.plan!];
     expect(plan.length).toBeGreaterThan(0);
     expect(plan.length).toBeLessThanOrEqual(BULWARK_ROAD_REACH);
     for (const p of plan) expect(isRoad(s, p)).toBe(false);
-    // A square at a time, each taking its time.
+    const before = toGate(s).get(from)!;
     const walked = new Set<number>();
     const tick = () => {
       bulwark.step(s, []);
-      if (s.creeps[0]) walked.add(squareUnder(s.creeps[0]));
+      if (s.creeps[0]) walked.add(hexUnder(s.creeps[0]));
     };
     for (let t = 0; t < BULWARK_ROAD_TICKS - 5; t++) tick();
     expect(s.laid).toEqual([]);
@@ -153,52 +179,52 @@ describe("Tower of Ryan: Siege", () => {
     for (let t = 0; t < plan.length * (BULWARK_ROAD_TICKS + 60) + 40 && s.laid.length < plan.length; t++) tick();
     expect(s.laid).toEqual(plan);
     expect(s.ways).toBeGreaterThan(ways);
-    // The road it laid is in the view, and it walks it.
+    // Strictly shorter from where it stood, new road and old, than the way it had.
+    expect(toGate(s).get(from)!).toBeLessThan(before);
     expect(bulwark.view(s).build!.laid).toEqual(plan);
     for (let t = 0; t < 400 && s.creeps.length; t++) tick();
     expect(plan.every((p) => walked.has(p))).toBe(true);
   });
 
-  it("lays no road when there is no shorter way, nor any kind that doesn't lay road", () => {
+  it("lays no road when there is no shorter way, nor any kind that doesn't lay road, nor in Classic", () => {
     const s = quiet(2);
-    // On the last stretch to the gate nothing can be shorter.
-    walker(s, "grunt", s.road[s.road.length - 2]!);
+    // Beside the gate nothing can be shorter.
+    walker(s, "grunt", hexNeighbours(s.exit).find((c) => s.road.includes(c))!);
     for (let t = 0; t < 300; t++) bulwark.step(s, []);
     expect(s.laid).toEqual([]);
-    // Where a grunt would lay road, a runner just walks.
-    const t2 = quiet(2);
-    for (const here of t2.road.slice(0, -1)) walker(t2, "runner", here);
-    for (let t = 0; t < 2000 && t2.creeps.length; t++) {
-      bulwark.step(t2, []);
-      expect(t2.events.some((e) => e.kind === "laid" || e.kind === "roadworks")).toBe(false);
+    for (const rules of [SIEGE, CLASSIC]) {
+      const t2 = quiet(2, rules);
+      for (const here of t2.road.filter((c) => c !== t2.exit)) walker(t2, rules === SIEGE ? "runner" : "grunt", here);
+      for (let t = 0; t < 2000 && t2.creeps.length; t++) {
+        bulwark.step(t2, []);
+        expect(t2.events.some((e) => e.kind === "laid" || e.kind === "roadworks")).toBe(false);
+      }
+      expect(t2.laid).toEqual([]);
     }
-    expect(t2.laid).toEqual([]);
-    expect(Object.values(BULWARK_CREEPS).filter((k) => k.roadworks)).toHaveLength(1);
+    expect(Object.entries(BULWARK_CREEPS).filter(([, k]) => k.roadworks).map(([kind]) => kind)).toEqual(["grunt"]);
   });
 
-  it("gives towers hit points, and smashers wear them down and knock them over, leaving nothing behind", () => {
+  it("gives towers hit points, and smashers on a hex beside one wear it down and knock it over, leaving nothing behind", () => {
     const s = quiet(4);
-    const c = acrossRun(s);
-    const [col, row] = at(c + COLS);
-    bulwark.step(s, [cmd("build", col, row, "dart")]);
+    const road = s.paths[0]![8]!;
+    const spot = hexNeighbours(road).find((c) => ground(s, c))!;
+    bulwark.step(s, [cmd("build", ...at(spot), "dart")]);
     const tower = s.towers[0]!;
     expect(tower.hp).toBe(tower.maxHp);
-    expect(tower.maxHp).toBeGreaterThan(0);
-    // Upgraded, it can take more.
-    bulwark.step(s, [cmd("upgrade", col, row)]);
+    bulwark.step(s, [cmd("upgrade", ...at(spot))]);
     expect(tower.maxHp).toBeGreaterThan(150);
     const full = bulwark.view(s).build!.built[0]!.sell;
     const ways = s.ways;
-    // A brute standing beside it, going nowhere (the gate is far): it strikes on its clock.
-    const brute = walker(s, "brute", c);
-    brute.to = c;
+    const brute = walker(s, "brute", road);
     const bank = s.bank;
     let struck = 0;
     for (let t = 0; t < 30_000 && s.towers.length; t++) {
       // Keep it where it is, so it is the blows we are watching.
-      const [x, y] = mid(c);
-      brute.x = x;
-      brute.y = y;
+      [brute.x, brute.y] = mid(road);
+      brute.fx = brute.x;
+      brute.fy = brute.y;
+      brute.to = road;
+      brute.part = 0;
       bulwark.step(s, []);
       struck += s.events.filter((e) => e.kind === "struck").length;
       if (struck === 1 && s.towers.length) {
@@ -209,127 +235,156 @@ describe("Tower of Ryan: Siege", () => {
     }
     expect(struck).toBeGreaterThan(1);
     expect(s.towers).toHaveLength(0);
-    expect(s.events.some((e) => e.kind === "tower-down")).toBe(true);
+    expect(s.events.find((e) => e.kind === "tower-down")).toMatchObject({ amount: 2 });
     const v = bulwark.view(s);
     expect(v.build!.built).toHaveLength(0);
     expect(v.things.some((t) => t.id === tower.id)).toBe(false);
     expect(s.bank).toBe(bank);
     expect(s.ways).toBeGreaterThan(ways);
-    // The square is free again.
-    bulwark.step(s, [cmd("build", col, row, "frost")]);
+    s.creeps = [];
+    bulwark.step(s, [cmd("build", ...at(spot), "frost")]);
     expect(s.towers).toHaveLength(1);
   });
 
-  it("never touches a tower with a kind that doesn't smash", () => {
+  it("never lets a smasher touch a tower two hexes off, nor a kind that doesn't smash any tower", () => {
     const s = quiet(4);
-    const c = acrossRun(s);
-    bulwark.step(s, [cmd("build", ...at(c + COLS), "dart")]);
-    for (const kind of ["grunt", "runner", "swarm"] as const) walker(s, kind, c);
-    for (let t = 0; t < 2000; t++) bulwark.step(s, []);
+    const road = s.paths[0]![8]!;
+    const two = ALL.find((c) => hexDistance(c, road) === 2 && ground(s, c) && hexNeighbours(c).every((x) => !isRoad(s, x)))!;
+    const one = hexNeighbours(road).find((c) => ground(s, c))!;
+    bulwark.step(s, [cmd("build", ...at(two), "dart")]);
+    const b = walker(s, "brute", road);
+    for (let t = 0; t < 400; t++) {
+      [b.x, b.y] = mid(road);
+      b.fx = b.x;
+      b.fy = b.y;
+      b.part = 0;
+      b.to = road;
+      bulwark.step(s, []);
+    }
     expect(s.towers[0]!.hp).toBe(s.towers[0]!.maxHp);
+    s.creeps = [];
+    bulwark.step(s, [cmd("build", ...at(one), "dart")]);
+    for (const kind of ["grunt", "runner", "swarm"] as const) walker(s, kind, road);
+    for (let t = 0; t < 2000; t++) bulwark.step(s, []);
+    expect(s.towers.every((t) => t.hp === t.maxHp)).toBe(true);
   });
 
   it("goes through a tower in its way only when that is quicker than going round", () => {
     for (const weak of [true, false]) {
       const s = quiet(4);
-      const c = acrossRun(s);
-      // A way round the square c, under it: down, along, back up.
-      s.laid.push(c + COLS - 1, c + COLS, c + COLS + 1);
-      s.ways++;
+      const { c, before, lane } = bypass(s);
+      layLane(s, lane);
       bulwark.step(s, [cmd("build", ...at(c), "dart")]);
       expect(s.towers).toHaveLength(1);
       const tower = s.towers[0]!;
       if (weak) tower.hp = 1;
       else tower.hp = tower.maxHp = 100_000;
       s.ways++;
-      const i = s.road.indexOf(c);
-      const brute = walker(s, "brute", s.road[i - 2]!);
-      const runner = walker(s, "runner", s.road[i - 2]!);
+      const brute = walker(s, "brute", before);
+      const runner = walker(s, "runner", before);
       const went = new Map<number, Set<number>>([[brute.id, new Set()], [runner.id, new Set()]]);
       for (let t = 0; t < 1500; t++) {
         bulwark.step(s, []);
-        for (const k of s.creeps) went.get(k.id)?.add(squareUnder(k));
+        for (const k of s.creeps) went.get(k.id)?.add(hexUnder(k));
       }
       // The runner always goes round.
       expect(went.get(runner.id)!.has(c)).toBe(false);
-      expect(went.get(runner.id)!.has(c + COLS)).toBe(true);
+      expect(lane.some((g) => went.get(runner.id)!.has(g))).toBe(true);
       // The brute goes through when the tower is next to nothing, and round when it would take an age.
       expect(went.get(brute.id)!.has(c)).toBe(weak);
-      expect(went.get(brute.id)!.has(c + COLS)).toBe(!weak);
+      expect(lane.some((g) => went.get(brute.id)!.has(g))).toBe(!weak);
       expect(s.towers.length).toBe(weak ? 0 : 1);
     }
   });
 
-  it("lets towers go on the road, but never so as to close the way down", () => {
-    const s = quiet(5);
-    // The first square of the road is the only way in.
-    bulwark.step(s, [cmd("build", ...at(s.road[0]!))]);
-    expect(nope(s)).toBe("That would close the way");
-    bulwark.step(s, [cmd("build", ...at(s.road[9]!))]);
-    expect(nope(s)).toBe("That would close the way");
-    expect(s.towers).toHaveLength(0);
-    // With a way round, it may.
-    const c = acrossRun(s);
-    s.laid.push(c + COLS - 1, c + COLS, c + COLS + 1);
-    s.ways++;
-    bulwark.step(s, [cmd("build", ...at(c))]);
-    expect(s.towers).toHaveLength(1);
-    // And not where somebody is standing.
-    walker(s, "grunt", c + 1);
-    bulwark.step(s, [cmd("build", ...at(c + 1))]);
-    expect(nope(s)).toBe("Something is in the way");
-    // Nor where a walker that can't smash would be left with no way out: a tower on c, a runner under
-    // it on the way round, and the way round's far end shut.
-    const s2 = quiet(5);
-    const c2 = acrossRun(s2);
-    s2.laid.push(c2 + COLS - 1, c2 + COLS, c2 + COLS + 1);
-    s2.ways++;
-    bulwark.step(s2, [cmd("build", ...at(c2))]);
-    expect(s2.towers).toHaveLength(1);
-    walker(s2, "runner", c2 + COLS);
-    bulwark.step(s2, [cmd("build", ...at(c2 + COLS + 1))]);
-    expect(nope(s2)).toBe("That would close the way");
-    expect(s2.towers).toHaveLength(1);
-    expect(bulwark.view(s2).build!.closed).toEqual([]);
+  it("lets towers go on the road, but never so as to cut any way in off from the gate", () => {
+    let checked = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = quiet(seed);
+      // The gate, and every way in.
+      for (const cell of [s.exit, ...s.entries]) {
+        bulwark.step(s, [cmd("build", ...at(cell))]);
+        expect(nope(s)).toBe("That would close the way");
+      }
+      // A hex on a second way in's own road, before it joins the others: blocking it would leave
+      // the first way in its road, but cut the second one off. Still no.
+      const own = s.paths[1]!.slice(1, -1).find((cell) => {
+        const without = toGate(s, cell);
+        return !without.has(s.entries[1]!) && without.has(s.entries[0]!);
+      });
+      if (own !== undefined) {
+        bulwark.step(s, [cmd("build", ...at(own))]);
+        expect(nope(s)).toBe("That would close the way");
+        checked++;
+      }
+      expect(s.towers).toHaveLength(0);
+      // Where a way round is left, it may.
+      const fresh = quiet(seed);
+      const { c, lane } = bypass(fresh);
+      layLane(fresh, lane);
+      bulwark.step(fresh, [cmd("build", ...at(c))]);
+      expect(fresh.towers).toHaveLength(1);
+      for (const e of fresh.entries) expect(toGate(fresh).has(e)).toBe(true);
+    }
+    expect(checked).toBeGreaterThan(20);
   });
 
-  it("keeps every walker on road, never back and forth, never stuck, and every game can end", () => {
+  it("never builds where somebody is, nor where a walker that can't smash would be left with no way out", () => {
+    const s = quiet(5);
+    const { c, lane } = bypass(s);
+    layLane(s, lane);
+    walker(s, "grunt", c);
+    bulwark.step(s, [cmd("build", ...at(c))]);
+    expect(nope(s)).toBe("Something is in the way");
+    s.creeps = [];
+    bulwark.step(s, [cmd("build", ...at(c))]);
+    expect(s.towers).toHaveLength(1);
+    // A runner on the way round, and the far end of the way round shut: it would be shut in.
+    walker(s, "runner", lane[0]);
+    bulwark.step(s, [cmd("build", ...at(lane[1]))]);
+    expect(nope(s)).toBe("That would close the way");
+    expect(bulwark.view(s).build!.closed).toEqual([]);
+  });
+
+  it("keeps every walker on road, never back and forth, never stuck, by every way in, and every game can end", () => {
     for (const seed of [1, 2, 3, 4, 5, 6]) {
       const s = bulwark.newGame(bulwark.normalize({ ...SIEGE, lives: 50 }), 1, seed);
       const rand = mulberry32(seed);
       const last = new Map<number, { cells: number[]; ways: number[]; born: number }>();
+      const doors = new Set<number>();
       let roadDrops = 0;
       for (let t = 0; t < 60 * 60 * 8 && s.phase === "play"; t++) {
         let input = bulwark.bot(s, 0, { skill: 0.8, sloppy: 0 } as never, rand);
-        // A player who keeps trying to wall the road off, as a player in Siege will.
+        // A player who keeps trying to wall the roads off, as a player in Siege will.
         if (t % 300 === 150) {
-          const cell = [...s.road, ...s.laid][Math.floor(rand() * (s.road.length + s.laid.length))]!;
+          const all = [...s.road, ...s.laid];
+          const cell = all[Math.floor(rand() * all.length)]!;
           input = { n: (s.seen[0] ?? 0) + 1, cmd: "build", col: cell % COLS, row: Math.floor(cell / COLS), kind: "dart" };
           roadDrops++;
         }
         bulwark.step(s, [input]);
+        if (t % 60 === 0) for (const e of s.entries) expect(toGate(s).has(e)).toBe(true);
         for (const c of s.creeps) {
-          if (c.x === undefined) continue;
-          const here = squareUnder(c);
+          if (c.kind === "flyer") continue;
+          doors.add(c.door);
+          const here = hexUnder(c);
           if (here >= 0) {
-            // On road, never on a standing tower.
             expect(isRoad(s, here)).toBe(true);
             expect(s.towers.some((tw) => tw.row * COLS + tw.col === here)).toBe(false);
           }
           const seen = last.get(c.id) ?? { cells: [], ways: [], born: s.tick };
           if (here >= 0 && seen.cells.at(-1) !== here) {
-            // Back to the square it just left, with the ground unchanged since it was last there: never.
+            // Back to the hex it just left, with the ground unchanged since it was last there: never.
             if (seen.cells.at(-2) === here) expect(seen.ways.at(-2)).not.toBe(s.ways);
             seen.cells.push(here);
             seen.ways.push(s.ways);
           }
           last.set(c.id, seen);
-          // Nobody is on the field for ever: two minutes is long even for a grunt laying four squares.
           expect(s.tick - seen.born).toBeLessThan(60 * 120);
         }
       }
       expect(roadDrops).toBeGreaterThan(10);
-      // The waves keep coming and going: through the gate or brought down.
+      expect(doors.size).toBe(s.entries.length);
       expect(s.wave).toBeGreaterThan(3);
       expect(s.kills + s.leaked).toBeGreaterThan(50);
     }
@@ -341,49 +396,40 @@ describe("Tower of Ryan: Siege", () => {
     const ways = s.ways;
     for (let t = 0; t < 300; t++) bulwark.step(s, []);
     expect(s.ways).toBe(ways);
-    const c = acrossRun(s);
-    bulwark.step(s, [cmd("build", ...at(c + COLS))]);
+    const spot = ALL.find((c) => ground(s, c))!;
+    bulwark.step(s, [cmd("build", ...at(spot))]);
     expect(s.ways).toBe(ways + 1);
   });
 });
 
 describe("Tower of Ryan: how many towers", () => {
-  it("has its limits as named numbers, raised", () => {
+  it("has its limits as named numbers", () => {
     expect(BULWARK_BOT_UPGRADE_AT).toBe(36);
     expect(BULWARK_BOT_MAX_TOWERS).toBe(90);
     expect(BULWARK_BUILD_ON_ROAD).toEqual({ classic: false, siege: true });
   });
 
-  it("is bounded by room alone: every square but the road in Classic, and in Siege road too where a way round is left", () => {
-    const fill = (rules: typeof CLASSIC, loop: boolean) => {
-      const s = bulwark.newGame(rules, 1, 8);
-      bulwark.step(s, []);
-      s.next!.at = 1e9;
+  it("is bounded by room: every hex but road in Classic, and in Siege road too where every way in keeps a way down", () => {
+    const fill = (rules: typeof CLASSIC, seed: number) => {
+      const s = quiet(seed, rules);
       s.bank = 1e7;
-      if (loop) {
-        // Road the waves laid, round a square of the first road.
-        const c = acrossRun(s);
-        s.laid.push(c + COLS - 1, c + COLS, c + COLS + 1);
-        s.ways++;
-      }
       for (let cell = 0; cell < COLS * ROWS; cell++) bulwark.step(s, [cmd("build", ...at(cell))]);
       return s;
     };
-    const classic = fill(CLASSIC, false);
-    expect(classic.towers).toHaveLength(COLS * ROWS - classic.road.length);
-    // On one road every square of it is the only way down, so Siege fits exactly as many.
-    const siege = fill(SIEGE, false);
-    expect(siege.towers).toHaveLength(classic.towers.length);
-    // With a way round, a square of road can take a tower, which Classic never allows.
-    const looped = fill(SIEGE, true);
-    expect(looped.towers.some((t) => looped.road.includes(t.row * COLS + t.col))).toBe(true);
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const classic = fill(CLASSIC, seed);
+      expect(classic.towers).toHaveLength(COLS * ROWS - classic.road.length);
+      const siege = fill(SIEGE, seed);
+      expect(siege.towers.length).toBeGreaterThanOrEqual(classic.towers.length);
+      for (const e of siege.entries) expect(toGate(siege).has(e)).toBe(true);
+      // Where a road splits round a hex, one lane can be built over.
+      if (siege.paths.length > siege.entries.length) expect(siege.towers.length).toBeGreaterThan(classic.towers.length);
+    }
   });
 
   it("keeps the computer player under its own limit", () => {
     for (const rules of [CLASSIC, SIEGE]) {
-      const s = bulwark.newGame(rules, 1, 9);
-      bulwark.step(s, []);
-      s.next!.at = 1e9;
+      const s = quiet(9, rules);
       s.bank = 1e9;
       const rand = mulberry32(1);
       for (let t = 0; t < 60 * 400; t++) bulwark.step(s, [bulwark.bot(s, 0, { skill: 1, sloppy: 0 } as never, rand)]);
