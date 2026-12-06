@@ -88,6 +88,8 @@ export interface ArcadeEvent {
   to?: [x: number, y: number];
   /** A colour by name, when the event has one of its own. */
   tone?: string;
+  /** How strong what made it is: a tower's level, 1 to 3. */
+  level?: number;
 }
 
 /**
@@ -98,12 +100,24 @@ export interface ArcadeEvent {
 export interface ArcadeBuild {
   cols: number;
   rows: number;
-  /** A cell's side, in field units. */
+  /** A cell's side, in field units (for hexes: across, flat side to flat side). */
   cell: number;
-  /** The road, as points in field units, in the order it is walked. */
+  /** The road, as points in field units, in the order it is walked (with more than one road: the first). */
   road: [x: number, y: number][];
   /** Cells nothing can be built on, as row × cols + col. */
   closed: number[];
+  /**
+   * "hex": the cells are pointy-topped hexagons in rows, every odd row set half a hex to the right,
+   * the middle of (col, row) at x = hex.left + cell × col (+ cell / 2 on an odd row), y = hex.top +
+   * hex.rowStep × row. Ranges are then counted in hexes, not field units. Square when left out.
+   */
+  shape?: "square" | "hex";
+  hex?: { left: number; top: number; rowStep: number; radius: number };
+  /** Every road as points to walk, each from its way in (or the junction a lane leaves from) to the gate or a junction. */
+  roads?: [x: number, y: number][][];
+  /** The cells the waves come in at, and the cell they leave by. */
+  entries?: number[];
+  exit?: number;
   /** What there is to spend. */
   bank: number;
   /** How many more can get through before the game is lost. */

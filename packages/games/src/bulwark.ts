@@ -1,5 +1,5 @@
-// Tower of Ryan (`bulwark` in code, its first name): a tower defence, the second game on the arcade kit. A road winds down the field, a
-// different one every game; wave after wave walks it; whatever reaches the bottom costs a life.
+// Tower of Ryan (`bulwark` in code, its first name): a tower defence, the second game on the arcade kit. Roads wind down the field from
+// two or three ways in to one gate, different every game; wave after wave walks them; whatever reaches the gate costs a life.
 // You build towers beside the road with the gold the fallen leave, and the waves never stop: they
 // get tougher until the last life is gone, and the score is what you play for.
 //
@@ -14,19 +14,31 @@
 // One to four people play the same field from one bank and one set of lives. More hands make
 // nothing easier or harder but the arguing: the waves and the gold are the same.
 //
-// Everything in the state is a whole number: positions in field units (6000 by 8000, cells of
-// 500), timers in ticks. A seat's input is a command with a number on it, and a command is carried
+// Everything in the state is a whole number: positions in field units (6000 by 8000, laid out in
+// hexagons: see "The hexes" below), timers in ticks. A seat's input is a command with a number on it, and a command is carried
 // out once: when its number is new. So an input can be held for as long as a room likes without
 // anything being built twice.
 import type { PlayStyle } from "@journey-to-code/rules";
 import { heading8, points, type ArcadeBuild, type ArcadeEvent, type ArcadeGame, type ArcadeSummary, type ArcadeThing, type ArcadeView } from "./arcade.js";
 import { nextRandom, who, type BaseRules } from "./table.js";
+import { originalBulwark, type OriginalBulwarkState } from "./bulwark-original.js";
 
 export const BULWARK_FIELD = { width: 6000, height: 8000 };
-export const BULWARK_GRID = { cols: 12, rows: 16, cell: 500 };
+/**
+ * The hexes: pointy-topped, in 17 rows of 11, every odd row set half a hex to the right ("odd-r").
+ * A cell is still numbered row × 11 + col, and commands still name a col and a row. The middle of
+ * cell (col, row) is at x = left + width × col (+ width / 2 on an odd row), y = top + rowStep × row.
+ * A hex is 520 across and rows are 450 apart: a hex of radius 300 to within a unit, so every middle
+ * is a whole number. Distance between cells is counted in hexes (see `hexDistance`).
+ */
+export const BULWARK_HEX = { cols: 11, rows: 17, width: 520, rowStep: 450, left: 270, top: 400, radius: 300 };
+/** @deprecated The field is hexes now (see BULWARK_HEX): this is its columns, rows and a hex's width, for code written for squares. */
+export const BULWARK_GRID = { cols: BULWARK_HEX.cols, rows: BULWARK_HEX.rows, cell: BULWARK_HEX.width };
 const W = BULWARK_FIELD.width;
 const H = BULWARK_FIELD.height;
-const { cols: COLS, rows: ROWS, cell: CELL } = BULWARK_GRID;
+const { cols: COLS, rows: ROWS, width: HEX_W, rowStep: ROW_STEP, left: LEFT, top: TOP } = BULWARK_HEX;
+/** How far a walker goes from one hex's middle to the next, near enough (520 across, 520 on the slant). */
+const CELL = HEX_W;
 const RATE = 60;
 const MAX_CREEPS = 320;
 /** Ticks between the last of one wave coming on and the next wave starting by itself. */
@@ -35,12 +47,14 @@ const FIRST_BREATH = RATE * 20;
 const TONES = ["blue", "red", "green", "gold"];
 
 /**
- * How the game is played. Classic: the road is the road, towers stand beside it, and nothing touches
- * a tower. Siege: towers may stand on the road too, and the waves fight back: some smash towers,
- * some lay new road, and they all find their own way down (see "Siege" below).
+ * How the game is played. Classic: the roads are the roads, towers stand beside them, and nothing
+ * touches a tower. Siege: towers may stand on the road too, and the waves fight back: some smash
+ * towers, some lay new road (see "Siege" below). Original: the game as it was first made, before
+ * Siege and hexes, on a grid of squares with one road, played by that version's own code
+ * (`bulwark-original.ts`), exactly as it played then.
  */
-export type BulwarkMode = "classic" | "siege";
-export const BULWARK_MODES: BulwarkMode[] = ["classic", "siege"];
+export type BulwarkMode = "classic" | "siege" | "original";
+export const BULWARK_MODES: BulwarkMode[] = ["classic", "siege", "original"];
 
 export interface BulwarkRules extends BaseRules {
   /** How many may get through. */
@@ -61,15 +75,16 @@ export const BULWARK_PRESETS: BulwarkRules[] = [
   { id: "grim", name: "Grim", lives: 10, gold: 200, toughness: 125, interest: true, mode: "classic" },
   { id: "lastgate", name: "Last gate", lives: 1, gold: 260, toughness: 100, interest: false, mode: "classic" },
   { id: "siege", name: "Siege", lives: 20, gold: 300, toughness: 100, interest: true, mode: "siege" },
+  { id: "original", name: "Original", lives: 20, gold: 220, toughness: 100, interest: true, mode: "original" },
 ];
 
 // ---- How many towers ----------------------------------------------------------------------------
 //
-// No rule has ever capped how many towers a player builds: what capped it was room, every square
+// No rule has ever capped how many towers a player builds: what capped it was room, every hex
 // that is not road. These are the numbers that do bound it (see DESIGN-CHANGES.md for old and new).
 
-/** Siege only: towers may stand on road squares too, as long as a way down is left open. Classic keeps them off the road. */
-export const BULWARK_BUILD_ON_ROAD: Record<BulwarkMode, boolean> = { classic: false, siege: true };
+/** Siege only: towers may stand on road hexes too, as long as every way in keeps a way to the gate. Classic keeps them off the road. */
+export const BULWARK_BUILD_ON_ROAD: Record<BulwarkMode, boolean> = { classic: false, siege: true, original: false };
 /** The computer player stops putting up new towers and turns to upgrading once there are this many (was 26). */
 export const BULWARK_BOT_UPGRADE_AT = 36;
 /** The computer player builds no more than this many towers, whatever its gold (was 60). */
@@ -92,11 +107,12 @@ export interface BulwarkInput {
 
 interface Level {
   cost: number;
+  /** How far it reaches, in hexes: a creep is in reach when the hex it is in is this many steps away or fewer. */
   range: number;
   dmg: number;
   /** Ticks between shots. */
   cool: number;
-  /** Mortar: how far the blast reaches. Tesla: how many it jumps to. Frost: speed left, in tenths. */
+  /** Mortar: how far the blast reaches, in hexes from where the shell lands. Tesla: how many it jumps to. Frost: speed left, in tenths. */
   extra: number;
   /** How much it can take before it falls. Only Siege's smashers ever hurt a tower. */
   hp: number;
@@ -107,9 +123,9 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
     hint: "Cheap and quick, one target at a time. Armour shrugs most of it off.",
     tone: "green",
     levels: [
-      { cost: 50, range: 1400, dmg: 9, cool: 18, extra: 0, hp: 150 },
-      { cost: 50, range: 1500, dmg: 17, cool: 16, extra: 0, hp: 240 },
-      { cost: 110, range: 1700, dmg: 32, cool: 13, extra: 0, hp: 380 },
+      { cost: 50, range: 2, dmg: 9, cool: 18, extra: 0, hp: 150 },
+      { cost: 50, range: 3, dmg: 17, cool: 16, extra: 0, hp: 240 },
+      { cost: 110, range: 3, dmg: 32, cool: 13, extra: 0, hp: 380 },
     ],
   },
   mortar: {
@@ -117,9 +133,9 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
     hint: "A slow shell that hits everything near where it lands. Cannot hit flyers.",
     tone: "orange",
     levels: [
-      { cost: 120, range: 1800, dmg: 38, cool: 84, extra: 550, hp: 260 },
-      { cost: 120, range: 2000, dmg: 70, cool: 78, extra: 600, hp: 400 },
-      { cost: 250, range: 2200, dmg: 130, cool: 70, extra: 700, hp: 620 },
+      { cost: 120, range: 3, dmg: 38, cool: 84, extra: 1, hp: 260 },
+      { cost: 120, range: 3, dmg: 70, cool: 78, extra: 1, hp: 400 },
+      { cost: 250, range: 4, dmg: 130, cool: 70, extra: 1, hp: 620 },
     ],
   },
   frost: {
@@ -127,9 +143,9 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
     hint: "Slows everything in reach, flyers too. Hardly hurts.",
     tone: "teal",
     levels: [
-      { cost: 90, range: 1100, dmg: 2, cool: 30, extra: 6, hp: 180 },
-      { cost: 90, range: 1300, dmg: 4, cool: 30, extra: 5, hp: 290 },
-      { cost: 190, range: 1500, dmg: 8, cool: 30, extra: 4, hp: 450 },
+      { cost: 90, range: 2, dmg: 2, cool: 30, extra: 6, hp: 180 },
+      { cost: 90, range: 2, dmg: 4, cool: 30, extra: 5, hp: 290 },
+      { cost: 190, range: 3, dmg: 8, cool: 30, extra: 4, hp: 450 },
     ],
   },
   tesla: {
@@ -137,9 +153,9 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
     hint: "Lightning that jumps from one to the next, straight through armour.",
     tone: "purple",
     levels: [
-      { cost: 160, range: 1300, dmg: 14, cool: 26, extra: 3, hp: 200 },
-      { cost: 160, range: 1400, dmg: 22, cool: 24, extra: 4, hp: 330 },
-      { cost: 330, range: 1500, dmg: 34, cool: 22, extra: 6, hp: 500 },
+      { cost: 160, range: 2, dmg: 14, cool: 26, extra: 3, hp: 200 },
+      { cost: 160, range: 2, dmg: 22, cool: 24, extra: 4, hp: 330 },
+      { cost: 330, range: 3, dmg: 34, cool: 22, extra: 6, hp: 500 },
     ],
   },
   sniper: {
@@ -147,9 +163,9 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
     hint: "Reaches across the field and picks the strongest. Slow to reload.",
     tone: "gold",
     levels: [
-      { cost: 140, range: 3200, dmg: 90, cool: 110, extra: 0, hp: 160 },
-      { cost: 140, range: 3600, dmg: 180, cool: 104, extra: 0, hp: 260 },
-      { cost: 290, range: 4000, dmg: 360, cool: 96, extra: 0, hp: 400 },
+      { cost: 140, range: 6, dmg: 90, cool: 110, extra: 0, hp: 160 },
+      { cost: 140, range: 6, dmg: 180, cool: 104, extra: 0, hp: 260 },
+      { cost: 290, range: 7, dmg: 360, cool: 96, extra: 0, hp: 400 },
     ],
   },
 };
@@ -189,13 +205,15 @@ export const BULWARK_CREEPS: Readonly<Record<CreepKind, Readonly<CreepData>>> = 
 
 /** Ticks between one blow at a tower and the next. */
 const SMASH_COOL = 90;
-/** How near a smasher must be to a tower's middle to hit it in passing: the squares straight beside it, not the corners. */
-const SMASH_REACH = 560;
-/** Ticks to lay one square of road. */
+/** How near a smasher must be to a tower to hit it in passing, in hexes: the six around its own. */
+const SMASH_REACH = 1;
+/** How far tesla lightning can jump from one creep to the next, in hexes. */
+const TESLA_HOP = 2;
+/** Ticks to lay one hex of road. */
 export const BULWARK_ROAD_TICKS = 240;
 /** How many pieces of roadworks may be going on at once, across the whole field. */
 export const BULWARK_ROAD_CREWS = 1;
-/** The most squares of new road one piece of roadworks lays. */
+/** The most hexes of new road one piece of roadworks lays. */
 export const BULWARK_ROAD_REACH = 4;
 
 interface Tower {
@@ -219,7 +237,7 @@ interface Tower {
 interface Creep {
   id: number;
   kind: CreepKind;
-  /** How far along its way it is, in field units. In Siege, for a walker: how near the gate, worked out each tick. */
+  /** How near the gate it is, bigger nearer, for the towers to pick the one furthest along: worked out each tick. */
   d: number;
   hp: number;
   max: number;
@@ -227,15 +245,20 @@ interface Creep {
   slow: number;
   slowTo: number;
   bounty: number;
-  /** Siege, walkers only: where it is, in field units, */
-  x?: number;
-  y?: number;
-  /** the square it is walking to (−1: out through the gate), */
-  to?: number;
-  /** ticks until it can strike a tower again, and how hard it strikes (0: never), */
-  hold?: number;
-  smash?: number;
-  /** and, for a kind that lays road, the squares it means to lay, the first being laid now, with the ticks it has left. */
+  /** Where it is, in field units. */
+  x: number;
+  y: number;
+  /** The way in it came by (an index into `entries`). */
+  door: number;
+  /** A walker: where it set off from on this step (field units), the cell it is walking to (−1: out through the gate), and how far along the step it is (a step is CELL long). A flyer: how far along its flight, in `part`. */
+  fx: number;
+  fy: number;
+  to: number;
+  part: number;
+  /** Ticks until it can strike a tower again, and how hard it strikes (0: never; only in Siege). */
+  hold: number;
+  smash: number;
+  /** Siege, a kind that lays road: the cells it means to lay, the first being laid now, with the ticks it has left. */
   plan?: number[];
   work?: number;
 }
@@ -250,9 +273,15 @@ export interface BulwarkState {
   rng: number;
   tick: number;
   phase: "play" | "over";
-  /** The road, as cells (row × 12 + col), from the top of the field to the bottom. */
+  /** Every road cell (row × 11 + col), as laid. */
   road: number[];
-  /** Siege: squares of road the waves have laid, in the order they were laid. Always empty in Classic. */
+  /** The ways in, on the top row; the gate, on the bottom row; and each road as laid, for drawing. */
+  entries: number[];
+  exit: number;
+  paths: number[][];
+  /** How many walkers and flyers have come on: each comes in at the next way in, round and round. */
+  spawned: number;
+  /** Siege: hexes of road the waves have laid, in the order they were laid. Always empty in Classic. */
   laid: number[];
   /** Siege: one more every time the ground changes (a tower up or down, road laid), so the ways down are worked out again. */
   ways: number;
@@ -298,70 +327,270 @@ function safeInput(given: unknown): BulwarkInput {
 function say(s: BulwarkState, kind: string, x: number, y: number, more: Partial<ArcadeEvent> = {}) {
   if (s.events.length < 120) s.events.push({ kind, x, y, ...more });
 }
-const centre = (col: number, row: number): [number, number] => [col * CELL + CELL / 2, row * CELL + CELL / 2];
+const centre = (col: number, row: number): [number, number] => [LEFT + HEX_W * col + (row & 1 ? HEX_W / 2 : 0), TOP + ROW_STEP * row];
 const towerAt = (s: BulwarkState, col: number, row: number) => s.towers.find((t) => t.col === col && t.row === row);
 const levelOf = (t: Tower) => TOWERS[t.kind].levels[t.level - 1]!;
 
-// ---- The road ------------------------------------------------------------------------------------
+// ---- The hexes -----------------------------------------------------------------------------------
 
+const cellCentre = (cell: number): [number, number] => centre(cell % COLS, Math.floor(cell / COLS));
+/** Axial co-ordinates (q, r) of a cell, for counting hexes between two. */
+const axial = (cell: number): [number, number] => {
+  const col = cell % COLS;
+  const row = Math.floor(cell / COLS);
+  return [col - (row - (row & 1)) / 2, row];
+};
+/** How many hex steps from one cell to another. */
+export function hexDistance(a: number, b: number): number {
+  const [aq, ar] = axial(a);
+  const [bq, br] = axial(b);
+  const dq = aq - bq;
+  const dr = ar - br;
+  return (Math.abs(dq) + Math.abs(dr) + Math.abs(dq + dr)) / 2;
+}
+/** The six cells around a cell (fewer at the edge), in a fixed order: down-left, down-right, left, right, up-left, up-right. */
+export function hexNeighbours(cell: number): number[] {
+  const col = cell % COLS;
+  const row = Math.floor(cell / COLS);
+  const odd = row & 1;
+  const steps: [number, number][] = odd
+    ? [[0, 1], [1, 1], [-1, 0], [1, 0], [0, -1], [1, -1]]
+    : [[-1, 1], [0, 1], [-1, 0], [1, 0], [-1, -1], [0, -1]];
+  const out: number[] = [];
+  for (const [dc, dr] of steps) {
+    const c = col + dc;
+    const r = row + dr;
+    if (c >= 0 && c < COLS && r >= 0 && r < ROWS) out.push(r * COLS + c);
+  }
+  return out;
+}
+const around = hexNeighbours;
 /**
- * A road from the top of the field to the bottom, winding from side to side: down a little, across
- * to the far side, down a little more, back again. Runs across are at least three rows apart, so
- * there is always ground between them to build on.
+ * The cell a point is in: the one whose middle is nearest, worked out in whole numbers (ties to the
+ * lower cell). A point off the field counts as in the nearest cell at the edge.
  */
-function layRoad(rand: () => number): number[] {
-  const pick = (low: number, high: number) => low + Math.floor(rand() * (high - low + 1));
-  const cells: number[] = [];
-  let col = pick(2, COLS - 3);
-  let row = 0;
-  let left = rand() < 0.5;
-  let turn = pick(1, 2);
-  cells.push(col);
-  while (true) {
-    while (row < Math.min(turn, ROWS - 1)) cells.push(++row * COLS + col);
-    if (row >= ROWS - 1 || turn > ROWS - 3) break;
-    const to = left ? pick(0, 2) : pick(COLS - 3, COLS - 1);
-    while (col !== to) {
-      col += to > col ? 1 : -1;
-      cells.push(row * COLS + col);
+export function hexAt(x: number, y: number): number {
+  const guess = clamp(Math.round((y - TOP) / ROW_STEP), 0, ROWS - 1);
+  let best = -1;
+  let bestD = Infinity;
+  for (let row = Math.max(0, guess - 1); row <= Math.min(ROWS - 1, guess + 1); row++) {
+    const near = clamp(Math.round((x - LEFT - (row & 1 ? HEX_W / 2 : 0)) / HEX_W), 0, COLS - 1);
+    for (let col = Math.max(0, near - 1); col <= Math.min(COLS - 1, near + 1); col++) {
+      const [cx, cy] = centre(col, row);
+      const d = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+      const cell = row * COLS + col;
+      if (d < bestD || (d === bestD && cell < best)) {
+        bestD = d;
+        best = cell;
+      }
     }
-    left = !left;
-    turn += pick(3, 4);
   }
-  while (row < ROWS - 1) cells.push(++row * COLS + col);
-  return cells;
+  return best;
 }
 
-/** The road as points to walk: in above the first cell, through every cell's middle, out below the last. */
-function waypoints(road: readonly number[]): [number, number][] {
-  const first = road[0]!;
-  const last = road[road.length - 1]!;
-  return [[(first % COLS) * CELL + CELL / 2, -CELL / 2], ...road.map((c) => centre(c % COLS, Math.floor(c / COLS))), [(last % COLS) * CELL + CELL / 2, H + CELL / 2]];
-}
-const roadLength = (road: readonly number[]) => (road.length + 1) * CELL;
-/** The straight line a flyer takes, from where the road comes in to where it goes out. */
-function flightLength(wp: readonly [number, number][]) {
-  const [ax, ay] = wp[0]!;
-  const [bx, by] = wp[wp.length - 1]!;
-  return Math.round(Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)));
+// ---- The roads -----------------------------------------------------------------------------------
+//
+// Two or three ways in along the top, one gate at the bottom. Each way in has its own band of
+// columns across the top half of the field (bands a column apart, so roads in neighbouring bands
+// never touch), and its road winds down inside it the hex way: legs down-left or down-right on the
+// slant, short steps across, every leg turning 60° or 120° from the last. Below the merging row
+// the first road winds the same way across the whole width and on the slant to the gate, and each
+// other road winds on until it comes up against a road already there and joins it: a junction.
+// Now and then, from an even row with a column of room either side, a road splits round a single
+// hex and meets itself again four rows down: two lanes of the same length. A road never touches
+// itself but where it steps from, so there is always ground to build on between its turns.
+
+/** Straight down a row: with odd rows set right, the same column is always a neighbour below. */
+const below = (cell: number) => cell + COLS;
+/** The four ways a road may go: across either way, or down on either slant (never up). */
+type Dir = "E" | "W" | "DL" | "DR";
+const DIRS: Dir[] = ["DL", "DR", "E", "W"];
+/** Across the way it just came would be going back: the only turn a road may not make. */
+const REVERSE: Partial<Record<Dir, Dir>> = { E: "W", W: "E" };
+/** One hex on from `cell` in direction `d`, or -1 off the field. */
+function hexStep(cell: number, d: Dir): number {
+  const col = cell % COLS;
+  const row = Math.floor(cell / COLS);
+  const odd = row & 1;
+  const [c, r] = d === "E" ? [col + 1, row] : d === "W" ? [col - 1, row] : d === "DL" ? [odd ? col : col - 1, row + 1] : [odd ? col + 1 : col, row + 1];
+  return c >= 0 && c < COLS && r < ROWS ? r * COLS + c : -1;
 }
 
-/** Where a creep is. Walkers are on the road; flyers go straight over everything. */
-function place(c: Creep, wp: readonly [number, number][], flight: number): [number, number] {
-  // Siege's walkers keep where they are themselves.
-  if (c.x !== undefined) return [c.x, c.y!];
-  if (c.kind === "flyer") {
-    const [ax, ay] = wp[0]!;
-    const [bx, by] = wp[wp.length - 1]!;
-    const d = Math.min(c.d, flight);
-    return [ax + Math.round(((bx - ax) * d) / flight), ay + Math.round(((by - ay) * d) / flight)];
+interface Roads {
+  /** Every road cell, in the order laid, no cell twice. */
+  cells: number[];
+  /** The ways in, on the top row, left to right. */
+  entries: number[];
+  /** The gate, on the bottom row. */
+  exit: number;
+  /** Each road as laid: first the roads from each way in (to the gate, or to the junction where it joins another), then the second lanes of splits. */
+  paths: number[][];
+}
+
+function layRoads(rand: () => number): Roads {
+  const pick = (low: number, high: number) => low + Math.floor(rand() * (high - low + 1));
+  const count = rand() < 0.5 ? 2 : 3;
+  // Bands of columns, a column of ground between each: 2 ways in, 0–4 and 6–10; 3, 0–2, 4–6 and 8–10.
+  const band = Math.floor((COLS - (count - 1)) / count);
+  const bands = Array.from({ length: count }, (_, i) => [i * (band + 1), i * (band + 1) + band - 1] as const);
+  const entries = bands.map(([lo, hi]) => pick(lo, hi));
+  const merge = pick(6, 8);
+  const gateCol = pick(Math.floor(COLS / 2) - 1, Math.floor(COLS / 2) + 1);
+  const exit = (ROWS - 1) * COLS + gateCol;
+  const road = new Set<number>();
+  const cells: number[] = [];
+  const paths: number[][] = [];
+  const lanes: number[][] = [];
+  const lay = (path: number[], cell: number) => {
+    path.push(cell);
+    if (!road.has(cell)) {
+      road.add(cell);
+      cells.push(cell);
+    }
+  };
+
+  entries.forEach((entry, which) => {
+    const [lo, hi] = bands[which]!;
+    const path: number[] = [];
+    paths.push(path);
+    /** This road's own cells, its split lanes too. */
+    const mine = new Set<number>([entry]);
+    const first = which === 0;
+    let at = entry;
+    lay(path, at);
+    let done = false;
+    const rowOf = () => Math.floor(at / COLS);
+    const colOf = () => at % COLS;
+    /** Joining: onto a road already there, or beside one, is a junction (never for the first road). */
+    const stepTo = (cell: number) => {
+      const meets = !first && road.has(cell) && !mine.has(cell);
+      at = cell;
+      mine.add(at);
+      lay(path, at);
+      if (meets) {
+        done = true;
+        return;
+      }
+      if (!first) {
+        const next = around(at).find((n) => road.has(n) && !mine.has(n));
+        if (next !== undefined) {
+          lay(path, next);
+          done = true;
+        }
+      }
+    };
+    /** Round a hex: from an even row, two lanes of four steps that meet again four rows down. */
+    const split = (low: number, high: number): boolean => {
+      const col = colOf();
+      const row = rowOf();
+      if (row % 2 || col - 1 < low || col + 1 > high || row + 4 > ROWS - 1) return false;
+      const c = (cc: number, rr: number) => rr * COLS + cc;
+      const leftLane = [c(col - 1, row + 1), c(col - 1, row + 2), c(col - 1, row + 3)];
+      const rightLane = [c(col, row + 1), c(col + 1, row + 2), c(col, row + 3)];
+      const meet = c(col, row + 4);
+      const all = [...leftLane, ...rightLane, meet, c(col, row + 2)];
+      // Only on bare ground, and not beside another road (it would join it instead).
+      if (all.some((cell) => road.has(cell) || around(cell).some((n) => road.has(n) && !mine.has(n)))) return false;
+      // Nor beside this road's own hexes, but where it leaves from.
+      if (all.some((cell) => around(cell).some((n) => n !== at && mine.has(n)))) return false;
+      const lane: number[] = [at];
+      for (const cell of rightLane) {
+        lane.push(cell);
+        road.add(cell);
+        cells.push(cell);
+        mine.add(cell);
+      }
+      lane.push(meet);
+      lanes.push(lane);
+      for (const cell of leftLane) {
+        mine.add(cell);
+        lay(path, cell);
+      }
+      at = meet;
+      mine.add(at);
+      lay(path, at);
+      return true;
+    };
+    /**
+     * May this road take `cell` next: on the field, in columns low to high, and touching none of
+     * itself but the hex it steps from and the one before that (three hexes meet at every corner,
+     * so any turn touches the hex before it; anything further back would be a short cut).
+     */
+    const free = (cell: number, low: number, high: number) => {
+      const before = path.length >= 2 ? path[path.length - 2]! : -1;
+      return cell >= 0 && cell % COLS >= low && cell % COLS <= high && !mine.has(cell) && around(cell).every((n) => n === at || n === before || !mine.has(n));
+    };
+    /**
+     * Wind down between columns low and high to row `until`, the hex way: sweeping towards one
+     * side on the slant (legs of two or three hexes) and across that way (two to four), every leg
+     * turning 60° or 120° from the last, and back the other way on reaching the
+     * side: switchbacks. Sometimes a split round a hex.
+     */
+    const wind = (low: number, high: number, until: number, splits: number) => {
+      let last: Dir | null = null;
+      let right = colOf() - low < high - colOf();
+      for (let guard = 0; guard < 400 && !done && rowOf() < until; guard++) {
+        // At the side it was going to (or as near as it can get): turn back.
+        if (right ? colOf() >= high - (high - low > 3 ? 1 : 0) : colOf() <= low + (high - low > 3 ? 1 : 0)) right = !right;
+        if (until - rowOf() >= 4 && rand() < splits && split(low, high)) {
+          last = null;
+          continue;
+        }
+        const slant: Dir = right ? "DR" : "DL";
+        const across: Dir = right ? "E" : "W";
+        const weight = (d: Dir) => (d === slant ? 3 : d === across ? 4 : d === "DL" || d === "DR" ? 1 : 0);
+        const ways = DIRS.filter((d) => weight(d) > 0 && d !== last && !(last && REVERSE[last] === d) && free(hexStep(at, d), low, high));
+        if (!ways.length) {
+          // Boxed in: straight down (always new ground, never back up), and try the other way.
+          stepTo(below(at));
+          last = null;
+          right = !right;
+          continue;
+        }
+        let roll = rand() * ways.reduce((sum, d) => sum + weight(d), 0);
+        const d = ways.find((w) => (roll -= weight(w)) < 0) ?? ways[0]!;
+        const legs = d === "DL" || d === "DR" ? pick(2, 3) : pick(2, 4);
+        for (let k = 0; k < legs && !done; k++) {
+          const next = hexStep(at, d);
+          if (!free(next, low, high) || Math.floor(next / COLS) > until) break;
+          stepTo(next);
+        }
+        last = d;
+      }
+    };
+    // The top half, in its own band; the bottom half across the whole width.
+    wind(lo, hi, merge, 0.12);
+    if (!done) wind(0, COLS - 1, ROWS - 3, 0.12);
+    // The last stretch: on the slant towards the gate, then along the bottom row to it (another
+    // road has nearly always joined by now; if not, this takes it there too).
+    for (let guard = 0; guard < 40 && !done && rowOf() < ROWS - 1; guard++) {
+      const d: Dir = colOf() > gateCol ? "DL" : colOf() < gateCol ? "DR" : rand() < 0.5 ? "DL" : "DR";
+      const next = hexStep(at, d);
+      stepTo(next >= 0 && !mine.has(next) ? next : below(at));
+    }
+    while (!done && colOf() !== gateCol) stepTo(at + (gateCol > colOf() ? 1 : -1));
+  });
+  return { cells, entries, exit, paths: [...paths, ...lanes] };
+}
+
+/** A road as points to walk: in above its first cell, through every cell's middle. */
+function waypoints(path: readonly number[], s?: BulwarkState): [number, number][] {
+  const pts = path.map(cellCentre);
+  const [fx, fy] = pts[0]!;
+  const out: [number, number][] = s && s.entries.includes(path[0]!) ? [[fx, fy - CELL], ...pts] : pts;
+  if (s && path[path.length - 1] === s.exit) {
+    const [lx, ly] = pts[pts.length - 1]!;
+    out.push([lx, ly + CELL]);
   }
-  const i = Math.min(Math.floor(c.d / CELL), wp.length - 2);
-  const part = c.d - i * CELL;
-  const [ax, ay] = wp[i]!;
-  const [bx, by] = wp[i + 1]!;
-  // Every stretch is one cell long and straight along x or y, so this is exact.
-  return [ax + Math.sign(bx - ax) * Math.min(part, CELL), ay + Math.sign(by - ay) * Math.min(part, CELL)];
+  return out;
+}
+/** Where a flyer comes in and where it goes out: over its way in, and under the gate. */
+function flight(s: BulwarkState, entry: number): { from: [number, number]; to: [number, number]; length: number } {
+  const [ax, ay0] = cellCentre(entry);
+  const [bx, by0] = cellCentre(s.exit);
+  const from: [number, number] = [ax, ay0 - CELL];
+  const to: [number, number] = [bx, by0 + CELL];
+  return { from, to, length: Math.round(Math.sqrt((to[0] - from[0]) ** 2 + (to[1] - from[1]) ** 2)) };
 }
 
 // ---- Waves ---------------------------------------------------------------------------------------
@@ -440,49 +669,40 @@ function spawn(s: BulwarkState, kind: CreepKind) {
   const n = s.wave - 1;
   // Tougher every wave, and faster than the gold comes in: sooner or later the gate falls.
   const hp = Math.max(1, Math.round((base.hp * (100 + 12 * n + 2 * n * n) * s.rules.toughness) / 10_000));
-  const c: Creep = { id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty: base.bounty + Math.floor((base.bounty * n) / 12) };
-  if (siege(s) && kind !== "flyer") {
-    // In above the road's first square, as in Classic, and from there its own way down.
-    const [x] = cellCentre(ENTRY(s));
-    Object.assign(c, { x, y: -CELL / 2, to: ENTRY(s), hold: 0, smash: smashOf(s, kind) });
-  }
+  // Each comes in at the next way in, round and round.
+  const door = s.spawned++ % s.entries.length;
+  const entry = s.entries[door]!;
+  const [ex, ey] = cellCentre(entry);
+  const fy = ey - CELL;
+  const c: Creep = {
+    id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty: base.bounty + Math.floor((base.bounty * n) / 12),
+    x: ex, y: fy, door, fx: ex, fy, to: kind === "flyer" ? -1 : entry, part: 0, hold: 0, smash: siege(s) ? smashOf(s, kind) : 0,
+  };
   s.creeps.push(c);
 }
 
-// ---- Siege: the ways down -----------------------------------------------------------------------
+// ---- The ways down ------------------------------------------------------------------------------
 //
-// In Siege a walker is not tied to the road as it was laid: it walks from square to square, on road
-// (the first road and any the waves have laid), towards the gate, the way a shared map of distances
-// says. The maps are worked out once each time the ground changes (`ways` goes up) and kept beside
-// the state, never in it, so nothing is worked out per creep per tick:
+// Every walker, in both modes, walks from hex to hex of road (the roads as laid, and in Siege any
+// the waves lay) towards the gate, the way a shared map of distances says. The maps are worked out
+// once each time the ground changes (`ways` goes up) and kept beside the state, never in it, so
+// nothing is worked out per creep per tick:
 //
-//   - `walk`: squares to the gate for one who goes round towers. A tower on a road square blocks it.
-//   - `smash` (one for each kind that smashes): ticks to the gate for one who may go through a tower
-//     instead, a tower costing the ticks it takes that kind to knock it down. It goes through only
-//     where that is quicker than going round.
-//   - `goal`: squares to the gate along road, towers or not: how near the gate a walker is, for the
+//   - `walk`: hexes to the gate for one who goes round towers. A tower on a road hex blocks it.
+//   - `smash` (Siege, one for each kind that smashes): ticks to the gate for one who may go through
+//     a tower instead, a tower costing the ticks it takes that kind to knock it down. It goes
+//     through only where that is quicker than going round.
+//   - `goal`: hexes to the gate along road, towers or not: how near the gate a walker is, for the
 //     towers to pick the one furthest along.
 //
-// Every walker steps only to a square strictly nearer the gate by its own map, so it can't go back
-// and forth; a tower can't go up where it would leave a walker with no way down, so none is ever
-// stuck; and the gate can always be reached, so a game can always end.
+// A walker only ever steps to a hex strictly nearer the gate by its own map, so it can't go back and
+// forth. Where two are equally near (the two lanes round a hex, say), which it takes is settled by
+// its number and where it is, so the waves spread over both. A tower can't go up where it would
+// leave a way in, or a walker that can't smash, with no road to the gate (and in Classic not on road
+// at all), so nobody is ever stuck and every game can end.
 
 const FAR = 1_000_000_000;
-const ENTRY = (s: BulwarkState) => s.road[0]!;
-const EXIT = (s: BulwarkState) => s.road[s.road.length - 1]!;
 const siege = (s: BulwarkState) => s.rules.mode === "siege";
-/** The squares next to a square, in a fixed order: down, left, right, up. */
-function around(cell: number): number[] {
-  const col = cell % COLS;
-  const row = Math.floor(cell / COLS);
-  const out: number[] = [];
-  if (row < ROWS - 1) out.push(cell + COLS);
-  if (col > 0) out.push(cell - 1);
-  if (col < COLS - 1) out.push(cell + 1);
-  if (row > 0) out.push(cell - COLS);
-  return out;
-}
-const cellCentre = (cell: number): [number, number] => centre(cell % COLS, Math.floor(cell / COLS));
 /** Ticks it takes a kind to knock a tower with `hp` down, a blow every SMASH_COOL. */
 const smashTicks = (hp: number, blow: number) => Math.ceil(hp / Math.max(1, blow)) * SMASH_COOL;
 
@@ -496,13 +716,12 @@ interface Ways {
 }
 const kept = new WeakMap<BulwarkState, Ways>();
 
-/** Squares to the gate, one a step, over road squares `open` says may be walked. */
+/** Hexes to the gate, one a step, over road hexes `open` says may be walked. */
 function stepsToGate(s: BulwarkState, road: Uint8Array, open: (cell: number) => boolean): Int32Array {
   const dist = new Int32Array(COLS * ROWS).fill(FAR);
-  const exit = EXIT(s);
-  if (!open(exit)) return dist;
-  dist[exit] = 0;
-  const queue = [exit];
+  if (!open(s.exit)) return dist;
+  dist[s.exit] = 0;
+  const queue = [s.exit];
   for (let i = 0; i < queue.length; i++) {
     const at = queue[i]!;
     for (const n of around(at)) {
@@ -518,11 +737,10 @@ function stepsToGate(s: BulwarkState, road: Uint8Array, open: (cell: number) => 
 function ticksToGate(s: BulwarkState, road: Uint8Array, tower: Int32Array, kind: CreepKind): Int32Array {
   const dist = new Int32Array(COLS * ROWS).fill(FAR);
   const done = new Uint8Array(COLS * ROWS);
-  const exit = EXIT(s);
   // dist[c]: ticks from the middle of c (anything that stood on c already down) to out through the
   // gate. Stepping from n into its neighbour m costs `entering(m)`: the walk, and the tower on m.
-  dist[exit] = Math.ceil(CELL / CREEPS[kind].speed);
-  // A plain Dijkstra: 192 squares, so picking the nearest by looking at them all is cheap enough.
+  dist[s.exit] = Math.ceil(CELL / CREEPS[kind].speed);
+  // A plain Dijkstra: 187 hexes, so picking the nearest by looking at them all is cheap enough.
   for (;;) {
     let at = -1;
     for (let c = 0; c < dist.length; c++) if (!done[c] && road[c] && dist[c]! < FAR && (at < 0 || dist[c]! < dist[at]!)) at = c;
@@ -562,40 +780,41 @@ function waysOf(s: BulwarkState): Ways {
     goal: stepsToGate(s, road, () => true),
     smash: new Map(),
   };
-  for (const kind of Object.keys(CREEPS) as CreepKind[]) if (CREEPS[kind].smash > 0) ways.smash.set(kind, ticksToGate(s, road, tower, kind));
+  if (siege(s)) for (const kind of Object.keys(CREEPS) as CreepKind[]) if (CREEPS[kind].smash > 0) ways.smash.set(kind, ticksToGate(s, road, tower, kind));
   kept.set(s, ways);
   return ways;
 }
 /** The ground changed: work the ways down out again when next they are wanted. */
 const groundChanged = (s: BulwarkState) => void (s.ways++, kept.delete(s));
 
-/** The square a walker is in: the one it is walking to, or the one it is in the middle of. */
-const squareOf = (c: Creep) => (c.to !== undefined && c.to >= 0 ? c.to : -1);
+/** The hex a walker is on or walking into (−1 for one going out through the gate, and for a flyer). */
+const hexOf = (c: Creep) => (c.kind !== "flyer" && c.to >= 0 ? c.to : -1);
 
 /**
- * Would a tower on `cell` leave every walker that can't smash a way down? The road's way in must
- * still reach the gate, and so must the square every such walker is on or walking to.
+ * Would a tower on `cell` leave a way down? Every way in must still reach the gate, and so must the
+ * hex every walker that can't smash is on or walking to.
  */
 function leavesAWay(s: BulwarkState, cell: number): boolean {
   const w = waysOf(s);
   const walk = stepsToGate(s, w.road, (c) => c !== cell && w.tower[c]! < 0);
-  if (walk[ENTRY(s)]! >= FAR) return false;
+  if (s.entries.some((e) => walk[e]! >= FAR)) return false;
   for (const c of s.creeps) {
-    if (c.kind === "flyer" || (c.smash ?? 0) > 0) continue;
-    const sq = squareOf(c);
+    if (c.kind === "flyer" || c.smash > 0) continue;
+    const sq = hexOf(c);
     if (sq >= 0 && walk[sq]! >= FAR) return false;
   }
   return true;
 }
 
-/** A walker's square is taken by a creep standing on or walking into it. */
-const trodden = (s: BulwarkState, cell: number) => s.creeps.some((c) => c.kind !== "flyer" && (squareOf(c) === cell || (c.x !== undefined && Math.floor(c.y! / CELL) * COLS + Math.floor(c.x / CELL) === cell && c.y! >= 0)));
+/** A hex is taken by a walker standing on or walking into it. */
+const trodden = (s: BulwarkState, cell: number) =>
+  s.creeps.some((c) => c.kind !== "flyer" && (hexOf(c) === cell || (c.y >= TOP - ROW_STEP && hexAt(c.x, c.y) === cell)));
 
 /**
- * Roadworks. A kind that lays road, standing in the middle of road square `here`, looks for a
- * shorter way to the gate that it could lay: up to BULWARK_ROAD_REACH squares of bare ground (no
- * tower, nobody else's roadworks), from `here` to a road square that is open and nearer the gate.
- * It counts only if the whole way, new road and old, is strictly fewer squares than the way it
+ * Roadworks. A kind that lays road, standing in the middle of road hex `here`, looks for a
+ * shorter way to the gate that it could lay: up to BULWARK_ROAD_REACH hexes of bare ground (no
+ * tower, nobody else's roadworks), from `here` to a road hex that is open and nearer the gate.
+ * It counts only if the whole way, new road and old, is strictly fewer hexes than the way it
  * has. The shortest such way wins (then the one with less to lay, then the first found).
  */
 function planRoad(s: BulwarkState, here: number, w: Ways): number[] | null {
@@ -639,31 +858,33 @@ function wreck(s: BulwarkState, t: Tower) {
   const [x, y] = centre(t.col, t.row);
   s.towers = s.towers.filter((o) => o !== t);
   groundChanged(s);
-  say(s, "tower-down", x, y, { seat: t.seat, tone: TOWERS[t.kind].tone, text: `${TOWERS[t.kind].label} lost` });
+  say(s, "tower-down", x, y, { seat: t.seat, tone: TOWERS[t.kind].tone, text: `${TOWERS[t.kind].label} lost`, amount: t.level });
 }
 
 /** A blow at a tower. */
 function strike(s: BulwarkState, c: Creep, t: Tower) {
-  const blow = c.smash ?? 0;
-  if (blow <= 0) return;
+  if (c.smash <= 0) return;
   c.hold = SMASH_COOL;
-  t.hp = Math.max(0, t.hp - blow);
+  t.hp = Math.max(0, t.hp - c.smash);
   const [x, y] = centre(t.col, t.row);
-  say(s, "struck", c.x ?? x, c.y ?? y, { to: [x, y], amount: Math.round((t.hp * 1000) / t.maxHp), tone: TOWERS[t.kind].tone });
+  say(s, "struck", c.x, c.y, { to: [x, y], amount: Math.round((t.hp * 1000) / t.maxHp), tone: TOWERS[t.kind].tone });
   if (t.hp <= 0) wreck(s, t);
 }
 
+/** A number from 0 to n − 1 settled by who and where: which of two equal ways a walker takes. */
+const choose = (c: Creep, here: number, n: number) => ((Math.imul(c.id, 2654435761) ^ Math.imul(here + 1, 40503)) >>> 0) % n;
+
 /**
- * A walker in the middle of square `here` decides where next: the next square of its roadworks,
- * or a square strictly nearer the gate by its own map. Returns the square to walk to, -1 for out
- * through the gate, or null to stay where it is this tick (laying road, smashing what is in the
- * way, or, which the rules above keep from ever happening, nowhere to go).
+ * A walker in the middle of hex `here` decides where next: the next hex of its roadworks, or a hex
+ * strictly nearer the gate by its own map. Returns the hex to walk to, -1 for out through the gate,
+ * or null to stay where it is this tick (laying road, smashing what is in the way, or, which the
+ * rules above keep from ever happening, nowhere to go).
  */
 function decide(s: BulwarkState, c: Creep, here: number): number | null {
   const w = waysOf(s);
   const data = CREEPS[c.kind];
-  // Roadworks first: lay the next square, then walk onto it.
-  if (data.roadworks && !c.plan?.length) {
+  // Roadworks first (Siege): lay the next hex, then walk onto it.
+  if (siege(s) && data.roadworks && !c.plan?.length) {
     const plan = planRoad(s, here, w);
     if (plan) {
       c.plan = plan;
@@ -691,56 +912,70 @@ function decide(s: BulwarkState, c: Creep, here: number): number | null {
       return null; // walked onto next tick, once the ground is worked out again
     }
   }
-  if (here === EXIT(s)) {
-    // The gate: through it, unless a tower stands in it, and then only a smasher gets out.
-    return -1;
-  }
-  const blow = c.smash ?? 0;
+  if (here === s.exit) return -1;
+  const blow = c.smash;
   const map = blow > 0 ? w.smash.get(c.kind)! : w.walk;
-  // Only ever a square strictly nearer by its own map (so it can't go back and forth), and of
-  // those the cheapest to step into and on from.
+  // Only ever a hex strictly nearer by its own map (so it can't go back and forth), and of those
+  // the cheapest to step into and on from; between equals, its own choice.
   const cost = (n: number) => (blow > 0 ? entering(s, w.tower, c.kind, n) : 0) + map[n]!;
-  let best = -1;
+  const ways: number[] = [];
   for (const n of around(here)) {
-    if (!w.road[n] || map[n]! >= FAR || (blow <= 0 && w.tower[n]! >= 0)) continue;
-    if (map[n]! < map[here]! && (best < 0 || cost(n) < cost(best))) best = n;
+    if (!w.road[n] || map[n]! >= FAR || (blow <= 0 && w.tower[n]! >= 0) || map[n]! >= map[here]!) continue;
+    if (!ways.length || cost(n) < cost(ways[0]!)) ways.splice(0, ways.length, n);
+    else if (cost(n) === cost(ways[0]!)) ways.push(n);
   }
-  if (best < 0) return null;
+  if (!ways.length) return null;
+  const best = ways[ways.length > 1 ? choose(c, here, ways.length) : 0]!;
   const standing = w.tower[best]!;
   if (standing >= 0) {
     // In the way, and quicker to go through: knock it down first.
-    if ((c.hold ?? 0) <= 0) strike(s, c, s.towers[standing]!);
+    if (c.hold <= 0) strike(s, c, s.towers[standing]!);
     return null;
   }
   return best;
 }
 
-/** One tick of a walker in Siege. False once it is through the gate. */
-function walkSiege(s: BulwarkState, c: Creep): boolean {
+/** Where along a step a walker is: from (fx, fy) towards its hex, `part` of CELL. Exact in whole numbers. */
+function onStep(c: Creep): [number, number] {
+  const [tx, ty] = c.to >= 0 ? cellCentre(c.to) : [c.fx, c.fy + CELL];
+  return [c.fx + Math.round(((tx - c.fx) * c.part) / CELL), c.fy + Math.round(((ty - c.fy) * c.part) / CELL)];
+}
+
+/** One tick of a walker. False once it is through the gate. */
+function walk(s: BulwarkState, c: Creep): boolean {
   const data = CREEPS[c.kind];
-  if ((c.hold ?? 0) > 0) c.hold!--;
+  if (c.hold > 0) c.hold--;
   let budget = c.slow > 0 ? Math.max(1, Math.floor((data.speed * c.slowTo) / 10)) : data.speed;
   for (let leg = 0; leg < 3 && budget > 0; leg++) {
-    const to = c.to!;
-    const [tx, ty] = to >= 0 ? cellCentre(to) : [c.x!, H + CELL / 2];
-    const gap = Math.abs(tx - c.x!) + Math.abs(ty - c.y!);
-    const go = Math.min(gap, budget);
-    c.x! += Math.sign(tx - c.x!) * Math.min(go, Math.abs(tx - c.x!));
-    c.y! += Math.sign(ty - c.y!) * Math.min(go, Math.abs(ty - c.y!));
+    const go = Math.min(CELL - c.part, budget);
+    c.part += go;
     budget -= go;
-    if (go < gap) break;
-    if (to < 0) return false;
-    const next = decide(s, c, to);
-    if (next === null) break;
+    if (c.part < CELL) break;
+    // In the middle of the hex it was walking to (or out through the gate).
+    if (c.to < 0) return false;
+    [c.x, c.y] = cellCentre(c.to);
+    const next = decide(s, c, c.to);
+    if (next === null) {
+      // Staying: it stands in the middle until it goes on.
+      c.part = CELL;
+      break;
+    }
+    c.fx = c.x;
+    c.fy = c.y;
     c.to = next;
+    c.part = 0;
   }
-  // Smashers hit what they pass: the nearest tower in reach, without stopping.
-  if ((c.smash ?? 0) > 0 && (c.hold ?? 0) <= 0) {
+  if (c.part < CELL) [c.x, c.y] = onStep(c);
+  // Smashers hit what they pass: the nearest tower on a hex beside theirs, without stopping.
+  if (c.smash > 0 && c.hold <= 0) {
+    const hex = hexAt(c.x, c.y);
     let near: Tower | null = null;
-    let nearD = SMASH_REACH * SMASH_REACH + 1;
+    let nearD = Infinity;
     for (const t of s.towers) {
+      const cell = t.row * COLS + t.col;
+      if (hexDistance(cell, hex) > SMASH_REACH) continue;
       const [x, y] = centre(t.col, t.row);
-      const d = (x - c.x!) * (x - c.x!) + (y - c.y!) * (y - c.y!);
+      const d = (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y);
       if (d < nearD || (d === nearD && near && t.id < near.id)) {
         near = t;
         nearD = d;
@@ -748,13 +983,24 @@ function walkSiege(s: BulwarkState, c: Creep): boolean {
     }
     if (near) strike(s, c, near);
   }
-  // How near the gate, for the towers: further along is a bigger number, as in Classic.
+  // How near the gate, for the towers: further along is a bigger number.
   const w = waysOf(s);
-  const sq = c.to! >= 0 ? c.to! : EXIT(s);
+  const sq = c.to >= 0 ? c.to : s.exit;
   const [sx, sy] = cellCentre(sq);
-  const rest = (c.to! < 0 ? 0 : (w.goal[sq]! >= FAR ? COLS * ROWS : w.goal[sq]!) + 1) * CELL + Math.abs(sx - c.x!) + Math.abs(sy - c.y!);
-  c.d = Math.max(0, COLS * ROWS * CELL - rest);
-  return c.y! < H + CELL / 2;
+  const left = c.to < 0 ? 0 : (w.goal[sq]! >= FAR ? COLS * ROWS : w.goal[sq]!) * CELL;
+  c.d = Math.max(0, 2 * COLS * ROWS * CELL - left - Math.abs(sx - c.x) - Math.abs(sy - c.y));
+  return true;
+}
+
+/** One tick of a flyer: straight from over its way in to under the gate. False once it is through. */
+function fly(s: BulwarkState, c: Creep): boolean {
+  const { from, to, length } = flight(s, s.entries[c.door]!);
+  c.part += c.slow > 0 ? Math.max(1, Math.floor((CREEPS[c.kind].speed * c.slowTo) / 10)) : CREEPS[c.kind].speed;
+  if (c.part >= length) return false;
+  c.x = from[0] + Math.round(((to[0] - from[0]) * c.part) / length);
+  c.y = from[1] + Math.round(((to[1] - from[1]) * c.part) / length);
+  c.d = Math.max(0, 2 * COLS * ROWS * CELL - (length - c.part));
+  return true;
 }
 
 // ---- Commands ------------------------------------------------------------------------------------
@@ -780,7 +1026,7 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     s.bank -= level.cost;
     s.towers.push({ id: s.nextId++, kind: input.kind, col: input.col, row: input.row, level: 1, cool: 0, spent: level.cost, seat, aim: 27000, hp: level.hp, maxHp: level.hp });
     if (siege(s)) groundChanged(s);
-    say(s, "built", x, y, { seat, tone: TOWERS[input.kind].tone });
+    say(s, "built", x, y, { seat, tone: TOWERS[input.kind].tone, level: 1 });
   } else if (input.cmd === "upgrade") {
     if (!standing) return refuse("Nothing there");
     const level = TOWERS[standing.kind].levels[standing.level];
@@ -793,7 +1039,7 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     standing.hp += level.hp - standing.maxHp;
     standing.maxHp = level.hp;
     if (siege(s)) groundChanged(s);
-    say(s, "upgraded", x, y, { seat, amount: standing.level, tone: TOWERS[standing.kind].tone });
+    say(s, "upgraded", x, y, { seat, amount: standing.level, tone: TOWERS[standing.kind].tone, level: standing.level });
   } else if (input.cmd === "sell") {
     if (!standing) return refuse("Nothing there");
     // A tower that has been hurt sells for less: 70% of what went in, times what is left of it.
@@ -837,34 +1083,22 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
   if (!s.queue.length && !s.next) s.next = { wave: s.wave + 1, at: s.tick + (s.wave === 0 ? FIRST_BREATH : BREATH), spawns: composeWave(s, s.wave + 1) };
   if (s.next && s.tick >= s.next.at) startWave(s, false);
 
-  const wp = waypoints(s.road);
-  const flight = flightLength(wp);
-  const walk = roadLength(s.road);
-
   // Everything walks, or flies. What gets to the end is through the gate.
-  const spots = new Map<Creep, [number, number]>();
-  const gate = siege(s);
+  const [gx, gy] = cellCentre(s.exit);
   s.creeps = s.creeps.filter((c) => {
-    let through: boolean;
-    if (gate && c.x !== undefined) {
-      through = !walkSiege(s, c);
-      if (c.slow > 0) c.slow--;
-    } else {
-      const speed = CREEPS[c.kind].speed;
-      c.d += c.slow > 0 ? Math.max(1, Math.floor((speed * c.slowTo) / 10)) : speed;
-      if (c.slow > 0) c.slow--;
-      through = c.d >= (c.kind === "flyer" ? flight : walk);
-    }
+    const through = c.kind === "flyer" ? !fly(s, c) : !walk(s, c);
+    if (c.slow > 0) c.slow--;
     if (through) {
       s.lives -= CREEPS[c.kind].lives;
       s.leaked++;
-      say(s, "leak", wp[wp.length - 1]![0], H - 150, { amount: CREEPS[c.kind].lives, text: `−${CREEPS[c.kind].lives}` });
+      say(s, "leak", gx, Math.min(H - 150, gy + CELL), { amount: CREEPS[c.kind].lives, text: `−${CREEPS[c.kind].lives}` });
       return false;
     }
     return true;
   });
-  // Where everything is once all have moved (in Siege a tower knocked down mid-tick changes nothing here).
-  for (const c of s.creeps) spots.set(c, place(c, wp, flight));
+  // The hex each is in, once all have moved.
+  const hexes = new Map<Creep, number>();
+  for (const c of s.creeps) hexes.set(c, hexAt(c.x, c.y));
 
   // The towers.
   for (const t of s.towers) {
@@ -874,11 +1108,8 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
     }
     const level = levelOf(t);
     const [tx, ty] = centre(t.col, t.row);
-    const reach = level.range * level.range;
-    const inReach = (c: Creep) => {
-      const [x, y] = spots.get(c)!;
-      return c.hp > 0 && (x - tx) * (x - tx) + (y - ty) * (y - ty) <= reach;
-    };
+    const home = t.row * COLS + t.col;
+    const inReach = (c: Creep) => c.hp > 0 && hexDistance(home, hexes.get(c)!) <= level.range;
     if (t.kind === "frost") {
       let any = false;
       for (const c of s.creeps) {
@@ -891,7 +1122,7 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
       }
       if (any) {
         t.cool = level.cool;
-        say(s, "frost", tx, ty, { amount: level.range });
+        say(s, "frost", tx, ty, { amount: level.range, level: t.level });
       }
       continue;
     }
@@ -903,17 +1134,17 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
     }
     if (!target) continue;
     t.cool = level.cool;
-    const [x, y] = spots.get(target)!;
+    const { x, y } = target;
     t.aim = heading8(x - tx, y - ty);
     const tone = TOWERS[t.kind].tone;
     if (t.kind === "mortar") {
-      const blast = level.extra * level.extra;
+      // Everything on the hex where it lands and within `extra` hexes of it.
+      const landed = hexes.get(target)!;
       for (const c of s.creeps) {
         if (c.kind === "flyer" || c.hp <= 0) continue;
-        const [cx, cy] = spots.get(c)!;
-        if ((cx - x) * (cx - x) + (cy - y) * (cy - y) <= blast) hurt(s, c, level.dmg, false, t.seat);
+        if (hexDistance(landed, hexes.get(c)!) <= level.extra) hurt(s, c, level.dmg, false, t.seat);
       }
-      say(s, "shell", tx, ty, { to: [x, y], amount: level.extra, tone });
+      say(s, "shell", tx, ty, { to: [x, y], amount: level.extra, tone, level: t.level });
     } else if (t.kind === "tesla") {
       // It jumps from one to the nearest it hasn't touched, a little weaker each time.
       const struck = new Set<Creep>();
@@ -922,18 +1153,23 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
       let dmg = level.dmg;
       for (let jump = 0; at && jump < level.extra; jump++) {
         struck.add(at);
-        const here: [number, number] = spots.get(at)!;
+        const here: [number, number] = [at.x, at.y];
+        const hex = hexes.get(at)!;
         hurt(s, at, dmg, true, t.seat);
-        say(s, "zap", from[0], from[1], { to: here, tone });
+        say(s, "zap", from[0], from[1], { to: here, tone, amount: jump + 1, level: t.level });
         from = here;
         dmg = Math.max(1, Math.floor((dmg * 8) / 10));
+        // On to the nearest not yet touched within TESLA_HOP hexes: fewest hexes, then nearest, then first.
         let nearest: Creep | null = null;
-        let nearestD = 800 * 800;
+        let nearestHex = TESLA_HOP + 1;
+        let nearestD = Infinity;
         for (const c of s.creeps) {
           if (struck.has(c) || c.hp <= 0) continue;
-          const [cx, cy] = spots.get(c)!;
-          const dist = (cx - here[0]) * (cx - here[0]) + (cy - here[1]) * (cy - here[1]);
-          if (dist < nearestD || (dist === nearestD && nearest && c.id < nearest.id)) {
+          const hops = hexDistance(hex, hexes.get(c)!);
+          if (hops > TESLA_HOP) continue;
+          const dist = (c.x - here[0]) * (c.x - here[0]) + (c.y - here[1]) * (c.y - here[1]);
+          if (hops < nearestHex || (hops === nearestHex && (dist < nearestD || (dist === nearestD && nearest && c.id < nearest.id)))) {
+            nearestHex = hops;
             nearestD = dist;
             nearest = c;
           }
@@ -942,13 +1178,13 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
       }
     } else {
       hurt(s, target, level.dmg, false, t.seat);
-      say(s, t.kind === "sniper" ? "snipe" : "shot", tx, ty, { to: [x, y], tone });
+      say(s, t.kind === "sniper" ? "snipe" : "shot", tx, ty, { to: [x, y], tone, level: t.level });
     }
   }
 
   s.creeps = s.creeps.filter((c) => {
     if (c.hp > 0) return true;
-    const [x, y] = spots.get(c)!;
+    const { x, y } = c;
     say(s, c.kind === "boss" ? "boss-down" : "pop", x, y, { amount: CREEPS[c.kind].r, tone: CREEPS[c.kind].tone, ...(c.bounty >= 8 ? { text: `+${c.bounty}` } : {}) });
     return false;
   });
@@ -969,8 +1205,13 @@ function buildOf(s: BulwarkState): ArcadeBuild {
   return {
     cols: COLS,
     rows: ROWS,
-    cell: CELL,
-    road: waypoints(s.road),
+    cell: HEX_W,
+    road: waypoints(s.paths[0]!, s),
+    shape: "hex",
+    hex: { left: LEFT, top: TOP, rowStep: ROW_STEP, radius: BULWARK_HEX.radius },
+    roads: s.paths.map((p) => waypoints(p, s)),
+    entries: [...s.entries],
+    exit: s.exit,
     // In Siege the road may be built on too, where a way down is left: the game says no when it isn't.
     closed: BULWARK_BUILD_ON_ROAD[s.rules.mode] ? [] : s.road,
     ...(siege(s) ? { laid: [...s.laid], works: s.creeps.flatMap((c) => (c.plan?.length ? [c.plan[0]!] : [])) } : {}),
@@ -983,8 +1224,6 @@ function buildOf(s: BulwarkState): ArcadeBuild {
 }
 
 function view(s: BulwarkState): ArcadeView {
-  const wp = waypoints(s.road);
-  const flight = flightLength(wp);
   const things: ArcadeThing[] = [];
   for (const t of s.towers) {
     const [x, y] = centre(t.col, t.row);
@@ -992,7 +1231,7 @@ function view(s: BulwarkState): ArcadeView {
   }
   // Walkers first, flyers over them, the ones nearest the gate on top.
   for (const c of [...s.creeps].sort((a, b) => Number(a.kind === "flyer") - Number(b.kind === "flyer") || a.d - b.d)) {
-    const [x, y] = place(c, wp, flight);
+    const { x, y } = c;
     things.push({ id: c.id, kind: `creep:${c.kind}`, x, y, r: CREEPS[c.kind].r, tone: CREEPS[c.kind].tone, health: Math.max(0, Math.round((c.hp * 1000) / c.max)), ...(c.slow > 0 ? { mark: "slowed" } : {}) });
   }
   const boss = s.creeps.find((c) => c.kind === "boss");
@@ -1029,7 +1268,7 @@ function view(s: BulwarkState): ArcadeView {
 const PLAN: TowerKind[] = ["dart", "dart", "frost", "mortar", "dart", "tesla", "sniper", "mortar", "tesla"];
 
 /**
- * A computer player: it builds down a list of towers, each where it covers the most road that is
+ * A computer player: it builds down a list of towers, each on the hex that covers the most road
  * least covered already, upgrades once the field is filling up, and sends the next wave early
  * when nothing is left on the road. It gives one command at a time and waits for it to be seen.
  */
@@ -1042,8 +1281,21 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
   const act = (cmd: BulwarkInput["cmd"], col = 0, row = 0, kind: TowerKind = "dart"): BulwarkInput => ({ n: (s.seen[seat] ?? 0) + 1, cmd, col, row, kind });
   if (rand() < (style.sloppy ?? 0.05) * 0.5) return held;
 
-  // What it covers: the road, and in Siege the road the waves have laid as well.
-  const wp = [...waypoints(s.road), ...s.laid.map(cellCentre)];
+  // What it covers: the roads, and in Siege the road the waves have laid as well.
+  const roads = [...s.road, ...s.laid];
+  const isRoad = new Uint8Array(COLS * ROWS);
+  for (const c of roads) isRoad[c] = 1;
+  // How many ways in send their waves over each road hex (by the way they walk): where roads have
+  // joined, every wave passes, so a tower there is worth more.
+  const traffic = new Uint8Array(COLS * ROWS);
+  const walkMap = waysOf(s).walk;
+  for (const e of s.entries) {
+    for (let at = e, guard = 0; at >= 0 && guard < COLS * ROWS; guard++) {
+      traffic[at] = traffic[at]! + 1;
+      if (at === s.exit) break;
+      at = around(at).find((n) => walkMap[n]! === walkMap[at]! - 1) ?? -1;
+    }
+  }
   const mine = s.towers.filter((t) => t.seat === seat);
   const kind = PLAN[s.towers.length % PLAN.length]!;
   // Siege: road being laid is a short cut past everything, so a dart goes where it is being laid.
@@ -1054,23 +1306,20 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
     }
   }
   const wantUpgrades = s.towers.length >= 5 + Math.floor(s.wave / 2) || s.towers.length >= BULWARK_BOT_UPGRADE_AT;
-  if (!wantUpgrades && s.bank >= TOWERS[kind].levels[0].cost) {
+  // Siege: a dart's worth kept back, for road being laid.
+  const reserve = siege(s) ? TOWERS.dart.levels[0].cost : 0;
+  if (!wantUpgrades && s.bank >= TOWERS[kind].levels[0].cost + reserve) {
     const range = TOWERS[kind].levels[0].range;
     let best = -1;
     let bestScore = -Infinity;
     for (let cell = 0; cell < COLS * ROWS; cell++) {
       const col = cell % COLS;
       const row = Math.floor(cell / COLS);
-      if (s.road.includes(cell) || s.laid.includes(cell) || towerAt(s, col, row)) continue;
-      const [x, y] = centre(col, row);
+      if (isRoad[cell] || towerAt(s, col, row)) continue;
       let score = 0;
-      for (const [px, py] of wp) if ((px - x) * (px - x) + (py - y) * (py - y) <= range * range) score += 10;
+      for (const r of roads) if (hexDistance(cell, r) <= range) score += 4 + 6 * traffic[r]!;
       // Spread out: a spot already watched by its own kind is worth less.
-      for (const t of s.towers) {
-        const [ox, oy] = centre(t.col, t.row);
-        const near = Math.abs(ox - x) + Math.abs(oy - y);
-        if (near < 1600) score -= t.kind === kind ? 14 : 3;
-      }
+      for (const t of s.towers) if (hexDistance(cell, t.row * COLS + t.col) <= 3) score -= t.kind === kind ? 14 : 3;
       score += rand() * (1.2 - skill) * 30;
       if (score > bestScore) {
         bestScore = score;
@@ -1080,7 +1329,7 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
     if (best >= 0) return act("build", best % COLS, Math.floor(best / COLS), kind);
   }
   if (wantUpgrades || s.bank >= 400) {
-    const can = (mine.length ? mine : s.towers).filter((t) => t.level < 3 && s.bank >= TOWERS[t.kind].levels[t.level]!.cost);
+    const can = (mine.length ? mine : s.towers).filter((t) => t.level < 3 && s.bank >= TOWERS[t.kind].levels[t.level]!.cost + reserve);
     const pick = can.sort((a, b) => TOWERS[a.kind].levels[a.level]!.cost - TOWERS[b.kind].levels[b.level]!.cost || a.id - b.id)[0];
     if (pick) return act("upgrade", pick.col, pick.row);
     if (wantUpgrades && s.towers.length < BULWARK_BOT_MAX_TOWERS && s.bank >= TOWERS[kind].levels[0].cost + 200) {
@@ -1088,9 +1337,8 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
       for (let cell = 0; cell < COLS * ROWS; cell++) {
         const col = cell % COLS;
         const row = Math.floor(cell / COLS);
-        if (s.road.includes(cell) || s.laid.includes(cell) || towerAt(s, col, row)) continue;
-        const [x, y] = centre(col, row);
-        if (wp.some(([px, py]) => Math.abs(px - x) + Math.abs(py - y) <= CELL)) return act("build", col, row, kind);
+        if (isRoad[cell] || towerAt(s, col, row)) continue;
+        if (around(cell).some((n) => isRoad[n])) return act("build", col, row, kind);
       }
     }
   }
@@ -1131,18 +1379,28 @@ function normalize(rules: unknown): BulwarkRules {
   };
 }
 
-export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
+/** A game of Tower of Ryan: on hexes (Classic, Siege), or the Original on squares. */
+export type AnyBulwarkState = BulwarkState | OriginalBulwarkState;
+const isOriginal = (s: AnyBulwarkState): s is OriginalBulwarkState => (s.rules as { mode?: string }).mode === "original";
+/** Room for either grid's cells: each game takes what is on its own grid from it. */
+function anyInput(given: unknown): BulwarkInput {
+  const own = safeInput(given);
+  const g = (given && typeof given === "object" ? given : {}) as Record<string, unknown>;
+  return { ...own, col: clamp(whole(g.col), 0, Math.max(COLS, 12) - 1), row: clamp(whole(g.row), 0, Math.max(ROWS, 16) - 1) };
+}
+
+export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = {
   id: "bulwark",
   name: "Tower of Ryan",
   emoji: "🏯",
   category: "arcade",
   blurb: "Build towers, hold the road, send the next wave if you dare",
-  tagline: "A tower defence with no end: a new road every game, waves on a clock, and gold that grows if you can bear not to spend it. Hold the gate alone or with up to four.",
+  tagline: "A tower defence with no end: new roads every game, waves on a clock, and gold that grows if you can bear not to spend it. Hold the gate alone or with up to four.",
   seats: { min: 1, max: 4, default: 1 },
   teams: false,
   presets: BULWARK_PRESETS,
   fields: [
-    { key: "mode", label: "Mode", hint: "Classic: towers beside the road, and nothing touches them. Siege: build on the road too, but brutes and bosses smash towers and grunts lay new road", kind: "choice", options: [["classic", "Classic"], ["siege", "Siege"]] },
+    { key: "mode", label: "Mode", hint: "Classic: hexes, roads from two or three ways in, towers beside them. Siege: build on the road too, but brutes and bosses smash towers and grunts lay new road. Original: the first Tower of Ryan, squares and one road", kind: "choice", options: [["classic", "Classic"], ["siege", "Siege"], ["original", "Original"]] },
     { key: "lives", label: "Lives", hint: "How many may get through the gate", kind: "number", min: 1, max: 50 },
     { key: "gold", label: "Starting gold", kind: "choice", options: [[200, "200"], [220, "220"], [260, "260"], [300, "300"], [400, "400"]] },
     { key: "toughness", label: "Waves", kind: "choice", options: [[80, "Softer"], [100, "Normal"], [125, "Tougher"], [150, "Brutal"]] },
@@ -1154,34 +1412,37 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
     if (!Number.isInteger(rules.lives) || rules.lives < 1 || rules.lives > 50) problems.push("Lives must be between 1 and 50.");
     if (!Number.isInteger(rules.gold) || rules.gold < 100 || rules.gold > 1000) problems.push("Starting gold must be between 100 and 1,000.");
     if (!Number.isInteger(rules.toughness) || rules.toughness < 50 || rules.toughness > 200) problems.push("Toughness must be between 50% and 200%.");
-    if (!BULWARK_MODES.includes(rules.mode)) problems.push("The mode must be Classic or Siege.");
+    if (!BULWARK_MODES.includes(rules.mode)) problems.push("The mode must be Classic, Siege or Original.");
     return problems;
   },
   describe(rules) {
+    if (rules.mode === "original") return ["The Original: the first Tower of Ryan, on a grid of squares with one road, as it was before Siege and hexes.", ...originalBulwark.describe!(rules)];
     return [
       `${rules.lives === 1 ? "One life: the first through the gate ends it" : `${rules.lives} lives: each one through the gate costs one, a brute two and a boss ten`}. You start with ${rules.gold} gold.`,
       rules.toughness === 100 ? "Waves are as tough as usual, and tougher every wave." : `Waves are ${rules.toughness}% as tough as usual, and tougher every wave.`,
       "The next wave comes on a clock. Sending it early pays gold and points for the time you gave up.",
       rules.interest ? "Gold in the bank earns 4% at the start of each wave, 150 at most." : "No interest on gold in the bank.",
       "Every wave you hold pays gold, more each time. Every tower can be upgraded twice, and sold for 70% of what went into it.",
-      "Every tenth wave is a boss. Flyers ignore the road, and mortars cannot hit them.",
+      "The field is hexes, and every tower's reach is counted in them. Waves come in by every way in, round and round.",
+      "Every tenth wave is a boss. Flyers ignore the roads, and mortars cannot hit them.",
       ...(rules.mode === "siege"
         ? [
-            "Siege: towers may go on the road too, so long as a way down is left. Walkers find their own way to the gate.",
+            "Siege: towers may go on the road too, so long as every way in keeps a way to the gate.",
             "Brutes and bosses smash towers they pass, and go straight through one in their way when that is quicker than going round. A tower knocked down is gone, with nothing back.",
-            "Grunts lay new road where it gives them a shorter way down, a square at a time. Anything can walk it, and you can build on it.",
+            "Grunts lay new road where it gives them a shorter way down, a hex at a time. Anything can walk it, and you can build on it.",
           ]
         : []),
     ];
   },
   controls: [
-    "Pick a tower from the shop, then tap or click a square beside the road to build it there.",
+    "Pick a tower from the shop, then tap or click a hex beside a road to build it there.",
     "Tap a tower to see its reach, upgrade it or sell it.",
     "Keys 1 to 5 pick a tower, U upgrades, S sells, Space sends the next wave early.",
-    "The road is different every game. Flyers go straight from where it starts to where it ends.",
+    "The roads are different every game: two or three ways in, joining on the way down to one gate. Flyers go straight from over their way in to the gate.",
   ],
   rate: RATE,
-  newGame(rules, seats, seed) {
+  newGame(rules, seats, seed): AnyBulwarkState {
+    if (rules.mode === "original") return originalBulwark.newGame(rules, seats, seed);
     const count = clamp(Math.trunc(seats) || 1, 1, 4);
     const s: BulwarkState = {
       rules,
@@ -1190,6 +1451,10 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
       tick: 0,
       phase: "play",
       road: [],
+      entries: [],
+      exit: 0,
+      paths: [],
+      spawned: 0,
       laid: [],
       ways: 0,
       wave: 0,
@@ -1207,13 +1472,17 @@ export const bulwark: ArcadeGame<BulwarkRules, BulwarkState, BulwarkInput> = {
       banner: null,
       events: [],
     };
-    s.road = layRoad(nextRandom(s));
+    const roads = layRoads(nextRandom(s));
+    s.road = roads.cells;
+    s.entries = roads.entries;
+    s.exit = roads.exit;
+    s.paths = roads.paths;
     return s;
   },
   idle: IDLE,
-  input: safeInput,
-  step,
-  view,
-  bot,
-  summary,
+  input: anyInput,
+  step: (s, inputs) => (isOriginal(s) ? originalBulwark.step(s, inputs) : step(s, inputs)),
+  view: (s) => (isOriginal(s) ? originalBulwark.view(s) : view(s)),
+  bot: (s, seat, style, rand) => (isOriginal(s) ? originalBulwark.bot!(s, seat, style, rand) : bot(s, seat, style, rand)),
+  summary: (s) => (isOriginal(s) ? originalBulwark.summary(s) : summary(s)),
 };
