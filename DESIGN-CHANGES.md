@@ -3,6 +3,44 @@
 The calls made where a request left room, and why, newest first. The screens and sounds are in
 open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
+## Powers, stripes, wild bosses and contracts (0.1.52, same branch)
+
+Asked for: "keep on iterating on more fun and challenging concepts".
+
+- **Powers, in every mode but the Original.** Something to *do* mid-wave besides build. A meteor on a hex, and a blizzard over the field.
+  - Calls: they cost gold that scales with the wave and have long cooldowns (35 and 50 seconds), so they're a save, not a strategy. The meteor lands after a short delay, so aiming it ahead of a crowd is the skill.
+  - Classic gets them too: they are only ever used by a command, so recorded games replay unchanged.
+- **Stripes (Wild): towers that bring things down earn up to three**, each 12% more damage. Call: Wild only, so Classic and Siege balance is untouched. It makes where you build early matter later, and selling a veteran costs something.
+- **A boss at half strength goes wild (Wild)**: faster, and it calls five runners. The moment a boss looks beaten is the moment it gets dangerous.
+- **Contracts (Wild)**: from wave 3, one wave in two comes with optional terms for a bounty: nothing through, build nothing, or clear it in 45 seconds. Calls: optional and never punished beyond losing the bounty; never on a boss wave; one at a time; it pays everyone, as the gold does.
+- **Splitlings no longer inherit an elite's gift** (a fix: they were copied whole from their splitter).
+- **The computer player uses powers** (a blizzard when a crowd nears the gate, a meteor on a crowd of seven or more), so they show up in crew games and replay tests.
+
+## Structures you can find and use, and elites (0.1.52, branch `feat/bulwark-structures`)
+
+Asked for: "i dont see how to use the wall and other structure types so that needs improved...keep making the game more fun and challenging".
+
+### Why they couldn't be seen
+
+- The parlor was still on games 0.1.49, so none of Wild was there at all. Its range is raised on its own branch.
+- Even on 0.1.51, walls and bait were in Wild alone, and the game starts on Standard (Classic). Most players would never meet them.
+
+### Calls
+
+- **Structures in every mode but the Original**, not just Wild. The Original stays exactly the first game, as was asked before.
+- **Classic gets walls and spikes on the road**, and only those. Classic's rule was that nothing goes on the road; a wall off the road does nothing, so it had to be the road or no walls in Classic. Towers that shoot still stay off it. The rule that no build may close the last way in now holds in Classic too.
+- **Bait stays out of Classic**, where nothing smashes, so it would do nothing. It is listed there, locked, saying where to find it, rather than hidden: the point is that players know it exists.
+- **The shop lists what isn't in the game, locked, with why** (`locked`), so a player in Classic sees bait and a player anywhere can see the whole set. The Original lists only its own five.
+- **New structures**, each giving a decision rather than more of the same:
+  - spikes (a trap on the road that blocks nothing: cheap damage where roads join, so where you put them matters);
+  - a gold mine (pays every wave: spend now or invest; gremlins go for it);
+  - a beacon (more damage to the six towers round it: rewards building in clusters, which pairs with the combos).
+- **Hints say where each goes**, not only what it does ("Build it on the road…", "Build it away from the road…"), since where to put it was the part players couldn't work out.
+- **Elites in Wild from wave 8**, for the challenge: four gifts that each beat a different easy answer (shields beat fast weak hits, armour beats darts and mortars, swift beats a single kill zone, regeneration beats chip damage). Worth twice the gold, so they're a chance as well as a threat. Call: Wild only, so Classic and Siege keep their difficulty; and no recorded Wild games are affected in practice, since Wild never reached the parlor before this.
+- **Classic and Siege games recorded before still replay tick for tick** (the fixtures pass unchanged, and Classic's ways counter only moves when a wall goes up or comes down).
+- **The computer player builds them too** once it has four towers: a mine early on, spikes where every wave passes, a beacon among three or more of its towers. So the crew bots show them off, and whole games with them are replayed in the tests.
+- **Speed:** the hurt map road-layers plan by is now kept until the towers, weather or mutators change, since beacons and spikes made the bots' Siege games twice as slow to work out.
+
 ## Wild, ascension, the daily run, and playing together (0.1.51, branch `feat/bulwark-wild`)
 
 Asked for: every idea from the list, in one pass. Saboteurs, healers, bridgers, gremlins, splitters; bait, walls, combos and Ryan; earthquake, fog, gold rush and Ryan's mum; mutators drafted after bosses; a nemesis; a daily seed with a shared leaderboard; ascension; sending creeps; shared-roads co-op; and a traitor.

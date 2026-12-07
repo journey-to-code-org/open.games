@@ -132,12 +132,21 @@ export const BULWARK_BOT_UPGRADE_AT = 36;
 /** The computer player builds no more than this many towers, whatever its gold (was 60). */
 export const BULWARK_BOT_MAX_TOWERS = 90;
 
-export type TowerKind = "dart" | "mortar" | "frost" | "tesla" | "sniper" | "bait" | "wall";
-/** What there is to build in Classic and Siege. */
+export type TowerKind = "dart" | "mortar" | "frost" | "tesla" | "sniper" | "bait" | "wall" | "trap" | "mine" | "beacon";
+/** The towers that shoot. */
 export const BULWARK_TOWERS: TowerKind[] = ["dart", "mortar", "frost", "tesla", "sniper"];
-/** What there is to build in Wild: the same, and bait and walls. */
-export const BULWARK_WILD_TOWERS: TowerKind[] = [...BULWARK_TOWERS, "bait", "wall"];
-const TOWER_KINDS: TowerKind[] = BULWARK_WILD_TOWERS;
+/**
+ * What there is to build in Classic: the towers that shoot, and walls and spikes (the only things
+ * that may go on the road there), a gold mine and a beacon. Original keeps to the towers that shoot.
+ */
+export const BULWARK_CLASSIC_TOWERS: TowerKind[] = [...BULWARK_TOWERS, "wall", "trap", "mine", "beacon"];
+/** What there is to build in Siege and Wild: all that, and bait for the smashers. */
+export const BULWARK_SIEGE_TOWERS: TowerKind[] = [...BULWARK_CLASSIC_TOWERS, "bait"];
+/** What may go on the road in every mode but Original: walls block it, spikes don't. */
+export const BULWARK_ROAD_KINDS: TowerKind[] = ["wall", "trap"];
+/** @deprecated Wild has what Siege has: BULWARK_SIEGE_TOWERS. */
+export const BULWARK_WILD_TOWERS: TowerKind[] = BULWARK_SIEGE_TOWERS;
+const TOWER_KINDS: TowerKind[] = BULWARK_SIEGE_TOWERS;
 
 /** What a seat asks for. It is carried out on the tick its `n` is first seen, and not again. */
 export interface BulwarkInput {
@@ -148,13 +157,55 @@ export interface BulwarkInput {
    * to col, row; "build" with kind "ryan" is the same), pick (mutator number col, 0 to 2). Rivals
    * and the traitor: raid (send creeps at seat col; the traitor's go at the gate).
    */
-  cmd: "none" | "build" | "upgrade" | "sell" | "send" | "hero" | "pick" | "raid";
+  cmd: "none" | "build" | "upgrade" | "sell" | "send" | "hero" | "pick" | "raid" | "power";
   /** The cell: for building, where; for upgrading and selling, whose. */
   col: number;
   row: number;
   /** For building: what ("ryan": not a tower, but where Ryan goes). */
   kind: TowerKind | "ryan";
+  /** For a power: which (a meteor falls on col, row; a blizzard is the whole field). */
+  power?: BulwarkPower;
 }
+
+/** Powers called down for gold, every mode but the Original: a meteor on a hex, a blizzard over the field. */
+export type BulwarkPower = "meteor" | "freeze";
+export const BULWARK_POWERS: BulwarkPower[] = ["meteor", "freeze"];
+export const BULWARK_POWER: Record<BulwarkPower, { label: string; hint: string; tone: string; aimed: boolean; cool: number; cost: (wave: number) => number }> = {
+  meteor: {
+    label: "Meteor",
+    hint: "Pick a hex: a second later a meteor lands there, smashing everything on it and the hexes round it (half as hard two hexes out). Flyers too.",
+    tone: "orange",
+    aimed: true,
+    cool: 60 * 35,
+    cost: (wave) => 40 + 8 * wave,
+  },
+  freeze: {
+    label: "Blizzard",
+    hint: "Everything on the field slows to a crawl for four seconds (bosses less so). For when it's about to go wrong.",
+    tone: "cyan",
+    aimed: false,
+    cool: 60 * 50,
+    cost: (wave) => 60 + 6 * wave,
+  },
+};
+/** Ticks between calling a meteor down and it landing. */
+export const BULWARK_METEOR_FALL = 50;
+/** Wild: kills a tower needs for each stripe, and what each stripe adds to its damage (percent). */
+export const BULWARK_RANKS = [10, 30, 80];
+export const BULWARK_RANK_BOOST = 12;
+const rankOf = (kills: number) => BULWARK_RANKS.filter((n) => kills >= n).length;
+const RANK_NAMES = ["", "Veteran", "Elite", "Legend"];
+
+/** Wild's contracts: a bounty on a wave, paid if it holds. */
+export type BulwarkContract = "flawless" | "frugal" | "quick";
+export const BULWARK_CONTRACTS: BulwarkContract[] = ["flawless", "frugal", "quick"];
+export const BULWARK_CONTRACT: Record<BulwarkContract, { label: string; hint: string }> = {
+  flawless: { label: "Not one through", hint: "Let nothing through the gate this wave." },
+  frugal: { label: "Make do", hint: "Build and upgrade nothing this wave." },
+  quick: { label: "Against the clock", hint: "Clear the whole wave before the clock runs out." },
+};
+/** Seconds a quick contract gives, from the wave's start. */
+const QUICK_SECONDS = 45;
 
 interface Level {
   cost: number;
@@ -221,7 +272,7 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
   },
   bait: {
     label: "Bait",
-    hint: "Does nothing but look tasty. Smashers in reach go for it, and gremlins think it's the richest thing on the field. Wild only.",
+    hint: "Build it off the road near where brutes walk. Smashers within a few hexes stop to smash it first (gremlins go for it too), so your towers get longer at them.",
     tone: "pink",
     levels: [
       { cost: 35, range: 0, dmg: 0, cool: 60, extra: 3, hp: 500 },
@@ -231,12 +282,42 @@ const TOWERS: Record<TowerKind, { label: string; hint: string; tone: string; lev
   },
   wall: {
     label: "Wall",
-    hint: "Cheap, does nothing, blocks a hex. Wall them into a maze (you can't close a way in). Wild only.",
+    hint: "Build it on the road to block that hex: the waves walk the long way round. Wall a maze past your towers (you can't close a way in). Walls side by side join up.",
     tone: "grey",
     levels: [
       { cost: 15, range: 0, dmg: 0, cool: 60, extra: 0, hp: 300 },
       { cost: 25, range: 0, dmg: 0, cool: 60, extra: 0, hp: 600 },
       { cost: 45, range: 0, dmg: 0, cool: 60, extra: 0, hp: 1000 },
+    ],
+  },
+  trap: {
+    label: "Spikes",
+    hint: "Build it on the road: it doesn't block, it stabs everything that walks over it (not flyers). Best where roads join and every wave passes.",
+    tone: "red",
+    levels: [
+      { cost: 60, range: 0, dmg: 26, cool: 24, extra: 0, hp: 220 },
+      { cost: 50, range: 0, dmg: 46, cool: 22, extra: 0, hp: 320 },
+      { cost: 90, range: 0, dmg: 84, cool: 20, extra: 0, hp: 460 },
+    ],
+  },
+  mine: {
+    label: "Gold mine",
+    hint: "Build it away from the road: it pays gold at the start of every wave (more each level). Gremlins can smell it.",
+    tone: "gold",
+    levels: [
+      { cost: 100, range: 0, dmg: 0, cool: 60, extra: 12, hp: 300 },
+      { cost: 90, range: 0, dmg: 0, cool: 60, extra: 22, hp: 420 },
+      { cost: 160, range: 0, dmg: 0, cool: 60, extra: 36, hp: 600 },
+    ],
+  },
+  beacon: {
+    label: "Beacon",
+    hint: "Build it in the middle of your towers: every tower on the six hexes round it does more damage (a fifth more, then more each level).",
+    tone: "teal",
+    levels: [
+      { cost: 120, range: 1, dmg: 0, cool: 60, extra: 20, hp: 260 },
+      { cost: 110, range: 1, dmg: 0, cool: 60, extra: 32, hp: 380 },
+      { cost: 200, range: 1, dmg: 0, cool: 60, extra: 48, hp: 540 },
     ],
   },
 };
@@ -316,6 +397,8 @@ interface Tower {
   /** What it can still take, and the most it can (Siege's smashers are the only thing that hurt it). */
   hp: number;
   maxHp: number;
+  /** Wild: what it has brought down (its stripes come of it). */
+  kills?: number;
 }
 interface Creep {
   id: number;
@@ -362,7 +445,27 @@ interface Creep {
   owner?: number;
   /** Its speed, as a percentage of its kind's (weather, mutators, ascension). */
   pace?: number;
+  /** Wild: a boss gone wild at half strength: faster, and it called for help. */
+  enraged?: boolean;
+  /** Wild: an elite's gift (shielded, armoured, swift, regenerating), and a shielded one's hits it can still shrug off. */
+  elite?: BulwarkElite;
+  shield?: number;
 }
+/** Wild's elites, from wave 8: a gift each. */
+export type BulwarkElite = "shielded" | "armoured" | "swift" | "regen";
+export const BULWARK_ELITES: BulwarkElite[] = ["shielded", "armoured", "swift", "regen"];
+/** Wild's elites: what each is called on the field, and from which wave they come. */
+export const BULWARK_ELITE: Record<BulwarkElite, { label: string; tone: string }> = {
+  shielded: { label: "Shielded", tone: "cyan" },
+  armoured: { label: "Armoured", tone: "grey" },
+  swift: { label: "Swift", tone: "orange" },
+  regen: { label: "Regenerating", tone: "lime" },
+};
+/** Wild: elites come from this wave on, one in 25 at first and one more in 100 each wave, up to one in three. */
+export const BULWARK_ELITE_FROM = 8;
+const eliteChance = (wave: number) => Math.min(33, 4 + (wave - BULWARK_ELITE_FROM));
+/** Hits a shielded elite shrugs off before it's hurt at all. */
+const SHIELD_HITS = 4;
 interface Spawn {
   at: number;
   kind: CreepKind;
@@ -428,12 +531,19 @@ export interface BulwarkState {
   traitor: number;
   /** The highest wave that cleared this game's level of ascension, once reached. */
   cleared: boolean;
+  // ---- Powers and contracts: missing until first used, so older states read the same. ----
+  /** The tick from which each seat may call each power again. */
+  ready?: Partial<Record<BulwarkPower, number[]>>;
+  /** Meteors on their way down: where, when they land, and whose. */
+  meteors?: { cell: number; at: number; seat: number }[];
+  /** Wild: this wave's contract, if it has one. */
+  contract?: { kind: BulwarkContract; reward: number; broken: boolean; until: number } | null;
 }
 
 const IDLE: BulwarkInput = { n: 0, cmd: "none", col: 0, row: 0, kind: "dart" };
 const clamp = (n: number, low: number, high: number) => (n < low ? low : n > high ? high : n);
 const whole = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? Math.trunc(n) + 0 : 0);
-const CMDS = ["none", "build", "upgrade", "sell", "send", "hero", "pick", "raid"];
+const CMDS = ["none", "build", "upgrade", "sell", "send", "hero", "pick", "raid", "power"];
 
 function safeInput(given: unknown): BulwarkInput {
   if (!given || typeof given !== "object") return IDLE;
@@ -445,6 +555,7 @@ function safeInput(given: unknown): BulwarkInput {
     col: clamp(whole(g.col), 0, COLS - 1),
     row: clamp(whole(g.row), 0, ROWS - 1),
     kind: g.kind === "ryan" ? "ryan" : TOWER_KINDS.includes(g.kind as TowerKind) ? (g.kind as TowerKind) : "dart",
+    ...(cmd === "power" && BULWARK_POWERS.includes(g.power as BulwarkPower) ? { power: g.power as BulwarkPower } : {}),
   };
 }
 
@@ -484,6 +595,15 @@ const toughOf = (s: BulwarkState) => (has(s, "glass") ? 50 : 100) * (has(s, "thi
 /** What a tower can take at a level, as things stand. */
 const hpAt = (s: BulwarkState, kind: TowerKind, level: number) => Math.max(1, Math.round((TOWERS[kind].levels[level - 1]!.hp * toughOf(s)) / 100));
 /** A tower's numbers as they are now: its level's, with Wild's combos, mutators and fog. */
+/** What there is to build in this game. */
+const shopKinds = (s: BulwarkState): TowerKind[] => (s.rules.mode === "original" ? BULWARK_TOWERS : siege(s) ? BULWARK_SIEGE_TOWERS : BULWARK_CLASSIC_TOWERS);
+/** Why a kind can't be built in this game, or undefined if it can. */
+function lockOf(s: BulwarkState, kind: TowerKind): string | undefined {
+  if (shopKinds(s).includes(kind)) return undefined;
+  if (s.rules.mode === "original") return "Not in Original: try Standard, Siege or Wild";
+  return kind === "bait" ? "Only in Siege and Wild, where brutes smash towers" : "Not in this game";
+}
+
 function stat(s: BulwarkState, t: Tower, near?: Map<number, Tower>): Level {
   const base = levelOf(t);
   let { range, dmg, cool } = base;
@@ -499,6 +619,21 @@ function stat(s: BulwarkState, t: Tower, near?: Map<number, Tower>): Level {
     if (has(s, "overclock")) cool = Math.ceil(cool / 2);
     if (has(s, "glass")) dmg = Math.ceil((dmg * 3) / 2);
     if (s.weather === "fog") range = Math.max(1, range - 1);
+  }
+  // Wild: stripes, for what it has brought down.
+  if (dmg > 0 && t.kills && wild(s)) {
+    const rank = rankOf(t.kills);
+    if (rank) dmg = Math.round((dmg * (100 + BULWARK_RANK_BOOST * rank)) / 100);
+  }
+  // A beacon beside it: more damage, by the best beacon's share.
+  if (dmg > 0 && s.towers.some((o) => o.kind === "beacon")) {
+    let boost = 0;
+    const by = near ?? towersByCell(s);
+    for (const c of around(t.row * COLS + t.col)) {
+      const b = by.get(c);
+      if (b?.kind === "beacon") boost = Math.max(boost, levelOf(b).extra);
+    }
+    if (boost) dmg = Math.round((dmg * (100 + boost)) / 100);
   }
   return { range, dmg, cool, extra, cost, hp };
 }
@@ -859,6 +994,13 @@ function startWave(s: BulwarkState, early: boolean, seat = 0) {
     const share = s.wave * 50;
     s.scores = s.scores.map((n, who) => (rivals(s) && s.livesBy[who]! <= 0 ? n : n + share));
     if (pay > 0) say(s, "pay", W / 2, H - 1000, { amount: pay, text: `Wave ${s.wave} held +${pay}` });
+    // Gold mines pay whoever built them.
+    for (const t of s.towers) {
+      if (t.kind !== "mine") continue;
+      const dug = levelOf(t).extra;
+      earn(s, t.seat, dug);
+      say(s, "mined", ...centre(t.col, t.row), { amount: dug, text: `+${dug}`, tone: "gold", seat: t.seat });
+    }
     // Wild: a boss wave held, and three mutators to choose between (one still on offer is taken as is).
     if (wild(s) && s.wave % 10 === 0) {
       if (s.offer) pickMutator(s, 0, -1);
@@ -889,6 +1031,7 @@ function startWave(s: BulwarkState, early: boolean, seat = 0) {
       }
     }
   }
+  settleContract(s);
   s.wave = s.next.wave;
   // Rivals: every seat still in gets its own copy of the wave, at its own way in.
   const spawns = rivals(s) ? s.next.spawns.flatMap((sp) => playing(s).map((owner) => ({ ...sp, owner }))) : s.next.spawns;
@@ -901,6 +1044,7 @@ function startWave(s: BulwarkState, early: boolean, seat = 0) {
     }
   }
   s.next = null;
+  offerContract(s);
   s.banner = { text: s.wave % 10 === 0 ? "Boss wave" : s.weather ? `Wave ${s.wave} · ${BULWARK_WEATHER[s.weather].label}` : `Wave ${s.wave}`, until: s.tick + 110 };
   say(s, "wave", ...mid, { amount: s.wave });
   if (!s.cleared && s.wave >= BULWARK_ASCENSION_CLEAR) {
@@ -976,6 +1120,18 @@ function spawn(s: BulwarkState, kind: CreepKind, more: { owner?: number; nemesis
     id: s.nextId++, kind, d: 0, hp, max: hp, slow: 0, slowTo: 10, bounty,
     x: ex, y: fy, door, fx: ex, fy, to: kind === "flyer" ? -1 : entry, part: 0, hold: 0, smash: siege(s) ? smashOf(s, kind) : 0,
   };
+  // Wild: now and then an elite, with a gift, worth twice the gold.
+  if (wild(s) && s.wave >= BULWARK_ELITE_FROM && !more.nemesis && kind !== "boss" && kind !== "mum" && kind !== "splitling") {
+    const rand = nextRandom(s);
+    if (rand() * 100 < eliteChance(s.wave)) {
+      const elite = BULWARK_ELITES[Math.floor(rand() * BULWARK_ELITES.length)]!;
+      c.elite = elite;
+      c.bounty *= 2;
+      if (elite === "shielded") c.shield = SHIELD_HITS;
+      if (elite === "swift") pace += 40;
+      if (elite === "armoured" || elite === "regen") c.hp = c.max = Math.round((hp * 130) / 100);
+    }
+  }
   if (pace !== 100) c.pace = pace;
   if (more.owner !== undefined) c.owner = more.owner;
   if (more.nemesis && s.nemesis) {
@@ -1083,7 +1239,8 @@ function waysOf(s: BulwarkState): Ways {
   for (const c of s.road) road[c] = 1;
   for (const c of s.laid) road[c] = 1;
   const tower = new Int32Array(COLS * ROWS).fill(-1);
-  s.towers.forEach((t, i) => (tower[t.row * COLS + t.col] = i));
+  // Spikes are walked over: they don't stand in anyone's way.
+  s.towers.forEach((t, i) => t.kind !== "trap" && (tower[t.row * COLS + t.col] = i));
   const ways: Ways = {
     ways: s.ways,
     road,
@@ -1098,6 +1255,8 @@ function waysOf(s: BulwarkState): Ways {
 }
 /** The ground changed: work the ways down out again when next they are wanted. */
 const groundChanged = (s: BulwarkState) => void (s.ways++, kept.delete(s));
+/** Does building (or selling) one of these change the ways down? In Siege anything; in Classic only a wall. */
+const shiftsGround = (s: BulwarkState, kind: TowerKind) => siege(s) || kind === "wall";
 
 /** The hex a walker is on or walking into (−1 for one going out through the gate, and for a flyer). */
 const hexOf = (c: Creep) => (c.kind !== "flyer" && c.to >= 0 ? c.to : -1);
@@ -1144,8 +1303,14 @@ const DREAD = BULWARK_ROAD_DREAD;
  */
 export const BULWARK_ROAD_SHARE = 4;
 /** How much hurt the towers do in each hex, in points every 256 ticks, by the level each is at. */
+const dangers = new WeakMap<BulwarkState, { key: string; d: Int32Array }>();
 function danger(s: BulwarkState): Int32Array {
+  // The same until the ground, the weather or the mutators change: kept beside the state, like the ways.
+  const key = `${s.ways}|${s.towers.length}|${s.weather}|${s.mutators.join()}`;
+  const have = dangers.get(s);
+  if (have?.key === key) return have.d;
   const d = new Int32Array(COLS * ROWS);
+  dangers.set(s, { key, d });
   const by = towersByCell(s);
   for (const t of s.towers) {
     const level = stat(s, t, by);
@@ -1330,7 +1495,7 @@ function decide(s: BulwarkState, c: Creep, here: number): number | null {
     }
   }
   if (here === s.exit) return -1;
-  if (wild(s)) {
+  if (siege(s)) {
     const own = wildStep(s, c, here, w);
     if (own !== undefined) return own;
   }
@@ -1359,7 +1524,7 @@ function decide(s: BulwarkState, c: Creep, here: number): number | null {
 /** The richest tower on the field, to a gremlin: bait looks worth 400 more than went into it. */
 function richest(s: BulwarkState): Tower | null {
   let best: Tower | null = null;
-  const worth = (t: Tower) => t.spent + (t.kind === "bait" ? 400 : 0);
+  const worth = (t: Tower) => t.spent + (t.kind === "bait" ? 400 : t.kind === "mine" ? 200 : 0);
   for (const t of s.towers) if (!best || worth(t) > worth(best) || (worth(t) === worth(best) && t.id < best.id)) best = t;
   return best;
 }
@@ -1505,7 +1670,7 @@ function walk(s: BulwarkState, c: Creep): boolean {
     let near: Tower | null = null;
     let nearD = Infinity;
     // Bait first, whatever else is near.
-    const baited = wild(s) && s.towers.some((t) => t.kind === "bait" && hexDistance(t.row * COLS + t.col, hex) <= SMASH_REACH);
+    const baited = siege(s) && s.towers.some((t) => t.kind === "bait" && hexDistance(t.row * COLS + t.col, hex) <= SMASH_REACH);
     for (const t of s.towers) {
       const cell = t.row * COLS + t.col;
       if (hexDistance(cell, hex) > SMASH_REACH || (baited && t.kind !== "bait")) continue;
@@ -1563,24 +1728,29 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     return;
   }
   if (input.cmd === "raid") return raid(s, seat, input.col);
+  if (input.cmd === "power") return callPower(s, seat, input.power, input.row * COLS + input.col);
   const standing = towerAt(s, input.col, input.row);
   const kind = input.kind === "ryan" ? "dart" : input.kind;
   if (input.cmd === "build") {
     const cost = costOf(s, kind, 1);
     const cell = input.row * COLS + input.col;
-    if (!wild(s) && !BULWARK_TOWERS.includes(kind)) return refuse("Only in Wild");
-    if (!BULWARK_BUILD_ON_ROAD[s.rules.mode] && s.road.includes(cell)) return refuse("That's the road");
+    const lock = lockOf(s, kind);
+    if (lock) return refuse(lock);
+    const onRoad = waysOf(s).road[cell] === 1;
+    if (onRoad && !BULWARK_BUILD_ON_ROAD[s.rules.mode] && !BULWARK_ROAD_KINDS.includes(kind)) return refuse("Only walls and spikes go on the road");
+    if (kind === "trap" && !onRoad) return refuse("Spikes go on the road");
     if (standing) return refuse("Something is there");
     if (!mayBuild(s, seat, cell)) return refuse(`That's ${who(s.zones[cell]! % s.seats)}'s side`);
     if (purse(s, seat) < cost) return refuse("Not enough gold");
-    if (siege(s)) {
+    if (kind !== "trap" && (siege(s) || onRoad)) {
       if (trodden(s, cell)) return refuse("Something is in the way");
-      if (waysOf(s).road[cell] && !leavesAWay(s, cell)) return refuse("That would close the way");
+      if (onRoad && !leavesAWay(s, cell)) return refuse("That would close the way");
     }
     earn(s, seat, -cost);
     const hp = hpAt(s, kind, 1);
     s.towers.push({ id: s.nextId++, kind, col: input.col, row: input.row, level: 1, cool: 0, spent: cost, seat, aim: 27000, hp, maxHp: hp });
-    if (siege(s)) groundChanged(s);
+    if (shiftsGround(s, kind)) groundChanged(s);
+    breakContract(s, "frugal");
     say(s, "built", x, y, { seat, tone: TOWERS[kind].tone, level: 1 });
   } else if (input.cmd === "upgrade") {
     if (!standing) return refuse("Nothing there");
@@ -1595,7 +1765,8 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     const hp = hpAt(s, standing.kind, standing.level);
     standing.hp += hp - standing.maxHp;
     standing.maxHp = hp;
-    if (siege(s)) groundChanged(s);
+    if (shiftsGround(s, standing.kind)) groundChanged(s);
+    breakContract(s, "frugal");
     say(s, "upgraded", x, y, { seat, amount: standing.level, tone: TOWERS[standing.kind].tone, level: standing.level });
   } else if (input.cmd === "sell") {
     if (!standing) return refuse("Nothing there");
@@ -1605,7 +1776,7 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     const back = sellValue(standing, s);
     earn(s, seat, back);
     s.towers = s.towers.filter((t) => t !== standing);
-    if (siege(s)) groundChanged(s);
+    if (shiftsGround(s, standing.kind)) groundChanged(s);
     say(s, "sold", x, y, { seat, amount: back, text: `+${back}` });
   }
 }
@@ -1613,6 +1784,86 @@ const sellValue = (t: Tower, s?: BulwarkState) => {
   const share = s && has(s, "pincher") ? 4 : 7;
   return t.hp >= t.maxHp ? Math.floor((t.spent * share) / 10) : Math.floor((t.spent * share * t.hp) / (10 * t.maxHp));
 };
+
+/** A power called down by `seat` (a meteor on `cell`). */
+function callPower(s: BulwarkState, seat: number, power: BulwarkPower | undefined, cell: number) {
+  const [x, y] = cellCentre(cell);
+  if (!power) return say(s, "nope", x, y, { seat, text: "Which power?" });
+  const p = BULWARK_POWER[power];
+  const ready = s.ready?.[power]?.[seat] ?? 0;
+  if (s.tick < ready) return say(s, "nope", x, y, { seat, text: `${p.label} in ${Math.ceil((ready - s.tick) / RATE)}s` });
+  const cost = p.cost(Math.max(1, s.wave));
+  if (purse(s, seat) < cost) return say(s, "nope", x, y, { seat, text: "Not enough gold" });
+  earn(s, seat, -cost);
+  s.ready ??= {};
+  const by = (s.ready[power] ??= Array.from({ length: s.seats }, () => 0));
+  by[seat] = s.tick + p.cool;
+  if (power === "meteor") {
+    (s.meteors ??= []).push({ cell, at: s.tick + BULWARK_METEOR_FALL, seat });
+    say(s, "meteor", x, y, { seat, amount: BULWARK_METEOR_FALL, tone: p.tone });
+  } else {
+    for (const c of s.creeps) {
+      c.slowTo = Math.min(c.slow > 0 ? c.slowTo : 10, c.kind === "boss" ? 6 : 3);
+      c.slow = Math.max(c.slow, RATE * 4);
+    }
+    say(s, "blizzard", W / 2, H / 2, { seat, tone: p.tone, text: "Blizzard!" });
+  }
+}
+/** How hard a meteor lands on this wave: about what a creep of the wave can take, and more. */
+const meteorHit = (wave: number) => {
+  const n = Math.max(0, wave - 1);
+  return Math.round((150 * (100 + 12 * n + 2 * n * n)) / 100);
+};
+/** Meteors that are due land. */
+function landMeteors(s: BulwarkState, hexes: Map<Creep, number>) {
+  if (!s.meteors?.length) return;
+  const due = s.meteors.filter((m) => m.at <= s.tick);
+  if (!due.length) return;
+  s.meteors = s.meteors.filter((m) => m.at > s.tick);
+  const full = meteorHit(s.wave);
+  for (const m of due) {
+    let any = 0;
+    for (const c of s.creeps) {
+      if (c.hp <= 0 || c.under) continue;
+      const d = hexDistance(m.cell, hexes.get(c)!);
+      if (d > 2) continue;
+      hurt(s, c, d <= 1 ? full : Math.floor(full / 2), true, m.seat);
+      any++;
+    }
+    say(s, "meteor-hit", ...cellCentre(m.cell), { seat: m.seat, amount: any, tone: "orange" });
+  }
+}
+
+// ---- Wild's contracts ----------------------------------------------------------------------------
+
+/** A contract of this kind, if it is the one on, can no longer be met. */
+function breakContract(s: BulwarkState, kind: BulwarkContract) {
+  const c = s.contract;
+  if (!c || c.kind !== kind || c.broken) return;
+  c.broken = true;
+  say(s, "contract-broken", W / 2, H / 2 - 600, { text: `Contract broken: ${BULWARK_CONTRACT[kind].label}`, tone: "red" });
+}
+/** The wave that was on is over: its contract paid if it held. */
+function settleContract(s: BulwarkState) {
+  const c = s.contract;
+  if (!c) return;
+  if (c.kind === "quick" && (s.creeps.length || s.queue.length)) breakContract(s, "quick");
+  if (!c.broken) {
+    for (const who of rivals(s) ? playing(s) : [0]) earn(s, who, c.reward);
+    s.scores = s.scores.map((n, who) => (rivals(s) && s.livesBy[who]! <= 0 ? n : n + c.reward * 5));
+    say(s, "contract-paid", W / 2, H / 2 - 600, { amount: c.reward, text: `${BULWARK_CONTRACT[c.kind].label} +${c.reward}`, tone: "gold" });
+  }
+  s.contract = null;
+}
+/** Wild: a contract for the wave starting now (from the third, never a boss's), one time in two. */
+function offerContract(s: BulwarkState) {
+  if (!wild(s) || s.wave < 3 || s.wave % 10 === 0) return;
+  const rand = nextRandom(s);
+  if (rand() < 0.5) return;
+  const kind = BULWARK_CONTRACTS[Math.floor(rand() * BULWARK_CONTRACTS.length)]!;
+  s.contract = { kind, reward: 30 + 10 * s.wave, broken: false, until: s.tick + RATE * QUICK_SECONDS };
+  say(s, "contract", W / 2, H / 2 - 600, { text: `Contract: ${BULWARK_CONTRACT[kind].label}`, amount: s.contract.reward, tone: "gold" });
+}
 
 /** What a raid costs on this wave. */
 const raidCost = (s: BulwarkState) => 60 + 6 * s.wave;
@@ -1648,8 +1899,23 @@ function grumble(s: BulwarkState) {
 
 function hurt(s: BulwarkState, c: Creep, dmg: number, piercing: boolean, seat: number) {
   if (c.hp <= 0) return;
-  const through = piercing ? dmg : Math.max(1, dmg - CREEPS[c.kind].armour * 2);
+  if ((c.shield ?? 0) > 0) {
+    c.shield!--;
+    if (!c.shield) say(s, "unshield", c.x, c.y, { tone: "cyan" });
+    return;
+  }
+  // An armoured elite: five more armour, and lightning still goes straight through.
+  const armour = CREEPS[c.kind].armour + (c.elite === "armoured" ? 5 : 0);
+  const through = piercing ? dmg : Math.max(1, dmg - armour * 2);
   c.hp -= through;
+  // Wild: a boss brought to half goes wild: half again as fast, and it calls in runners.
+  if (c.kind === "boss" && wild(s) && !c.enraged && c.hp > 0 && c.hp * 2 <= c.max) {
+    c.enraged = true;
+    c.pace = (c.pace ?? 100) + 50;
+    for (let i = 0; i < 5; i++) s.queue.push({ at: s.tick + 10 + i * 14, kind: "runner", ...(c.owner !== undefined ? { owner: c.owner } : {}) });
+    s.queue.sort((a, b) => a.at - b.at);
+    say(s, "enraged", c.x, c.y, { text: "The boss is furious!", tone: "crimson" });
+  }
   if (c.hp <= 0) {
     earn(s, seat, c.bounty + (c.pouch ?? 0));
     s.kills++;
@@ -1686,6 +1952,8 @@ function heroTick(s: BulwarkState, hexes: Map<Creep, number>) {
 
 /** Wild: healers patch up everything on their hex and the six around it, a twentieth of what it can take, every second. */
 function healTick(s: BulwarkState, hexes: Map<Creep, number>) {
+  // Regenerating elites: a fiftieth of what's in them back every second.
+  if (s.tick % RATE === 0) for (const c of s.creeps) if (c.elite === "regen" && c.hp > 0 && c.hp < c.max) c.hp = Math.min(c.max, c.hp + Math.max(1, Math.floor(c.max / 50)));
   for (const healer of s.creeps) {
     if (healer.kind !== "healer" || healer.hold > 0 || healer.hp <= 0) continue;
     const home = hexes.get(healer)!;
@@ -1707,6 +1975,7 @@ function through(s: BulwarkState, c: Creep) {
   const [gx, gy] = cellCentre(s.exit);
   const at: [number, number] = [gx, Math.min(H - 150, gy + CELL)];
   s.leaked++;
+  if (c.kind !== "mum") breakContract(s, "flawless");
   if (c.kind === "mum") {
     // Mum costs no lives, only dignity: points off everyone (and gold off nobody).
     const off = 200 * Math.max(1, s.wave);
@@ -1769,8 +2038,11 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
     healTick(s, hexes);
   }
 
+  landMeteors(s, hexes);
+  if (s.contract?.kind === "quick" && !s.contract.broken && s.tick > s.contract.until && (s.creeps.length || s.queue.length)) breakContract(s, "quick");
+
   // The towers.
-  const by = wild(s) ? towersByCell(s) : undefined;
+  const by = wild(s) || s.towers.some((t) => t.kind === "beacon") ? towersByCell(s) : undefined;
   const traitorRand = s.rules.crew === "traitor" && s.traitor >= 0 ? nextRandom(s) : null;
   for (const t of s.towers) {
     if (t.cool > 0) {
@@ -1785,8 +2057,30 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
     // The traitor's towers miss half their shots (and say nothing about it).
     const misses = traitorRand !== null && t.seat === s.traitor && traitorRand() < 0.5;
     const hit = (c: Creep, dmg: number, piercing: boolean) => {
-      if (!misses) hurt(s, c, dmg, piercing, t.seat);
+      if (misses) return;
+      const alive = c.hp > 0;
+      hurt(s, c, dmg, piercing, t.seat);
+      if (alive && c.hp <= 0 && wild(s)) {
+        const before = rankOf(t.kills ?? 0);
+        t.kills = (t.kills ?? 0) + 1;
+        const after = rankOf(t.kills);
+        if (after > before) say(s, "promoted", tx, ty, { level: after, text: RANK_NAMES[after]!, tone: "gold", seat: t.seat });
+      }
     };
+    if (t.kind === "trap") {
+      // Spikes: everything walking over the hex, at once.
+      let any = false;
+      for (const c of s.creeps) {
+        if (c.kind === "flyer" || c.hp <= 0 || c.under || hexes.get(c) !== home) continue;
+        any = true;
+        hit(c, level.dmg, false);
+      }
+      if (any) {
+        t.cool = level.cool;
+        say(s, "spikes", tx, ty, { tone: TOWERS.trap.tone, level: t.level });
+      }
+      continue;
+    }
     if (t.kind === "frost") {
       let any = false;
       for (const c of s.creeps) {
@@ -1885,6 +2179,9 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
     delete c.name;
     delete c.rank;
     delete c.pouch;
+    delete c.elite;
+    delete c.shield;
+    delete c.enraged;
     if (c.plan) delete c.plan;
     s.creeps.push(c);
   }
@@ -1920,7 +2217,13 @@ const crew = (s: BulwarkState) => s.scores.reduce((sum, n) => sum + n, 0);
 
 function buildOf(s: BulwarkState): ArcadeBuild {
   const by = towersByCell(s);
-  const shop: ArcadeBuild["shop"] = (wild(s) ? BULWARK_WILD_TOWERS : BULWARK_TOWERS).map((key) => ({ key, label: TOWERS[key].label, cost: costOf(s, key, 1), hint: TOWERS[key].hint, range: TOWERS[key].levels[0].range, tone: TOWERS[key].tone }));
+  const open = shopKinds(s);
+  // What isn't in this game is still shown, locked, with where to find it (Original shows only its own).
+  const listed = s.rules.mode === "original" ? open : BULWARK_SIEGE_TOWERS;
+  const shop: ArcadeBuild["shop"] = listed.map((key) => {
+    const lock = open.includes(key) ? undefined : lockOf(s, key);
+    return { key, label: TOWERS[key].label, cost: costOf(s, key, 1), hint: TOWERS[key].hint, range: TOWERS[key].levels[0].range, tone: TOWERS[key].tone, ...(BULWARK_ROAD_KINDS.includes(key) ? { road: true } : {}), ...(lock ? { locked: lock } : {}) };
+  });
   if (s.hero) shop.push({ key: "ryan", label: "Ryan", cost: 0, hint: "Not a tower: Ryan himself. Pick him, then tap where he should go. He hits everything on his hex and the six around it.", range: 1, tone: "gold" });
   const named = <K extends string>(table: Record<K, { label: string; hint: string; tone: string }>, key: K) => ({ key, ...table[key] });
   return {
@@ -1950,7 +2253,7 @@ function buildOf(s: BulwarkState): ArcadeBuild {
     built: s.towers.map((t) => {
       const next = TOWERS[t.kind].levels[t.level] ? costOf(s, t.kind, t.level + 1) : null;
       const combo = comboOf(s, t, by);
-      return { id: t.id, col: t.col, row: t.row, key: t.kind, label: TOWERS[t.kind].label, level: t.level, maxLevel: 3, upgrade: next, sell: has(s, "thick") ? 0 : sellValue(t, s), range: stat(s, t, by).range, seat: t.seat, ...(t.hp < t.maxHp ? { health: Math.round((t.hp * 1000) / t.maxHp) } : {}), ...(combo ? { combo } : {}) };
+      return { id: t.id, col: t.col, row: t.row, key: t.kind, label: TOWERS[t.kind].label, level: t.level, maxLevel: 3, upgrade: next, sell: has(s, "thick") ? 0 : sellValue(t, s), range: stat(s, t, by).range, seat: t.seat, ...(t.hp < t.maxHp ? { health: Math.round((t.hp * 1000) / t.maxHp) } : {}), ...(combo ? { combo } : {}), ...(t.kills ? { kills: t.kills, rank: rankOf(t.kills) } : {}) };
     }),
     next:
       s.next && s.phase === "play"
@@ -1963,6 +2266,22 @@ function buildOf(s: BulwarkState): ArcadeBuild {
     ...(lanes(s) ? { zones: [...s.zones] } : {}),
     ...(lanes(s) || rivals(s) ? { lanes: Array.from({ length: s.seats }, (_, seat) => laneOf(s, seat)) } : {}),
     ...(rivals(s) || (s.rules.crew === "traitor" && s.traitor >= 0) ? { raid: raidCost(s) } : {}),
+    powers: BULWARK_POWERS.map((key) => {
+      const p = BULWARK_POWER[key];
+      return { key, label: p.label, hint: p.hint, cost: p.cost(Math.max(1, s.wave)), tone: p.tone, aimed: p.aimed, wait: Array.from({ length: s.seats }, (_, seat) => Math.max(0, (s.ready?.[key]?.[seat] ?? 0) - s.tick)) };
+    }),
+    ...(s.contract
+      ? {
+          contract: {
+            key: s.contract.kind,
+            label: BULWARK_CONTRACT[s.contract.kind].label,
+            hint: BULWARK_CONTRACT[s.contract.kind].hint,
+            reward: s.contract.reward,
+            broken: s.contract.broken,
+            ...(s.contract.kind === "quick" ? { inTicks: Math.max(0, s.contract.until - s.tick) } : {}),
+          },
+        }
+      : {}),
     ...(s.rules.crew === "traitor" && s.traitor >= 0
       ? {
           secrets: Array.from({ length: s.seats }, (_, seat) => ({
@@ -1984,12 +2303,18 @@ function view(s: BulwarkState): ArcadeView {
   for (const t of s.towers) {
     const [x, y] = centre(t.col, t.row);
     const combo = comboOf(s, t, by);
-    things.push({ id: t.id, kind: `tower:${t.kind}`, x, y, r: 200, tone: TOWERS[t.kind].tone, angle: t.aim, level: t.level, range: stat(s, t, by).range, seat: t.seat, ...(t.hp < t.maxHp ? { health: Math.round((t.hp * 1000) / t.maxHp) } : {}), ...(combo ? { mark: "combo" } : {}) });
+    const rank = t.kills ? rankOf(t.kills) : 0;
+    things.push({ id: t.id, kind: `tower:${t.kind}`, x, y, r: 200, tone: TOWERS[t.kind].tone, angle: t.aim, level: t.level, range: stat(s, t, by).range, seat: t.seat, ...(t.hp < t.maxHp ? { health: Math.round((t.hp * 1000) / t.maxHp) } : {}), ...(combo ? { mark: "combo" } : {}), ...(rank ? { rank } : {}) });
+  }
+  // Meteors on their way down: where they'll land, and how long until (in `level`, ticks).
+  for (const [i, m] of (s.meteors ?? []).entries()) {
+    const [x, y] = cellCentre(m.cell);
+    things.push({ id: -1000 - i, kind: "fx:meteor", x, y, r: HEX_W * 2, tone: "orange", level: Math.max(0, m.at - s.tick), seat: m.seat });
   }
   // Walkers first, flyers over them, the ones nearest the gate on top.
   for (const c of [...s.creeps].sort((a, b) => Number(a.kind === "flyer") - Number(b.kind === "flyer") || a.d - b.d)) {
     const { x, y } = c;
-    const mark = c.under ? "under" : c.name ? "nemesis" : c.slow > 0 ? "slowed" : undefined;
+    const mark = c.under ? "under" : c.name ? "nemesis" : c.elite ? "elite" : c.slow > 0 ? "slowed" : undefined;
     things.push({
       id: c.id,
       kind: `creep:${c.kind}`,
@@ -2000,7 +2325,7 @@ function view(s: BulwarkState): ArcadeView {
       health: Math.max(0, Math.round((c.hp * 1000) / c.max)),
       ...(mark ? { mark } : {}),
       ...(c.under ? { ghost: true } : {}),
-      ...(c.name ? { label: c.name, level: c.rank } : {}),
+      ...(c.name ? { label: c.name, level: c.rank } : c.elite ? { label: BULWARK_ELITE[c.elite].label, ...((c.shield ?? 0) > 0 ? { level: c.shield } : {}) } : {}),
       ...(c.owner !== undefined ? { seat: c.owner } : {}),
     });
   }
@@ -2053,7 +2378,7 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
   // It thinks a few times a second, not every tick, and each seat on its own beat.
   if ((s.tick + seat * 7) % 20 !== 0) return held;
   const skill = style.skill ?? 0.7;
-  const act = (cmd: BulwarkInput["cmd"], col = 0, row = 0, kind: TowerKind = "dart"): BulwarkInput => ({ n: (s.seen[seat] ?? 0) + 1, cmd, col, row, kind });
+  const act = (cmd: BulwarkInput["cmd"], col = 0, row = 0, kind: TowerKind = "dart", power?: BulwarkPower): BulwarkInput => ({ n: (s.seen[seat] ?? 0) + 1, cmd, col, row, kind, ...(power ? { power } : {}) });
   if (rand() < (style.sloppy ?? 0.05) * 0.5) return held;
   const gold = purse(s, seat);
   const first = playing(s)[0] ?? 0;
@@ -2069,6 +2394,24 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
       const cell = hexAt(lead.x, lead.y);
       const [hx, hy] = cellCentre(cell);
       if (Math.abs(hx - s.hero.tx) + Math.abs(hy - s.hero.ty) > CELL) return act("hero", cell % COLS, Math.floor(cell / COLS));
+    }
+  }
+  // Powers, once it knows what it's doing: a blizzard when a crowd is near the gate, a meteor on the thickest crowd.
+  if (skill >= 0.6 && s.wave >= 4 && s.creeps.length >= 6 && s.rules.mode !== "original") {
+    const ready = (p: BulwarkPower) => s.tick >= (s.ready?.[p]?.[seat] ?? 0) && gold >= BULWARK_POWER[p].cost(s.wave) + 60;
+    const goal = waysOf(s).goal;
+    const hexOfC = (c: Creep) => (c.to >= 0 ? c.to : hexAt(c.x, c.y));
+    if (ready("freeze") && s.creeps.filter((c) => c.kind !== "flyer" && c.to >= 0 && goal[c.to]! <= 3).length >= 5) return act("power", 0, 0, "dart", "freeze");
+    if (ready("meteor")) {
+      let best = -1;
+      let most = 0;
+      for (const c of s.creeps) {
+        if (c.under) continue;
+        const at = hexOfC(c);
+        const n = s.creeps.filter((o) => !o.under && hexDistance(at, hexOfC(o)) <= 1).length + (c.kind === "boss" ? 4 : 0);
+        if (n > most) (most = n), (best = at);
+      }
+      if (best >= 0 && most >= 7) return act("power", best % COLS, Math.floor(best / COLS), "dart", "meteor");
     }
   }
   // Raids: a rival with gold to spare sends runners at whoever has most lives; the traitor, now and then, at the gate.
@@ -2105,6 +2448,43 @@ function bot(s: BulwarkState, seat: number, style: PlayStyle, rand: () => number
   const wantUpgrades = s.towers.length >= 5 + Math.floor(s.wave / 2) || s.towers.length >= BULWARK_BOT_UPGRADE_AT;
   // Siege: a dart's worth kept back, for road being laid.
   const reserve = siege(s) ? costOf(s, "dart", 1) : 0;
+  // The rest of the shop, once it knows what it's doing: spikes where every wave passes, a mine
+  // early on, a beacon in among its towers.
+  if (skill >= 0.5 && mine.length >= 4 && s.towers.length < BULWARK_BOT_MAX_TOWERS) {
+    const count = (k: TowerKind) => mine.filter((t) => t.kind === k).length;
+    const open = (cell: number) => !towerAt(s, cell % COLS, Math.floor(cell / COLS)) && mayBuild(s, seat, cell);
+    const pickCell = (cells: number[], score: (cell: number) => number) => {
+      let best = -1;
+      let bestScore = 0;
+      for (const cell of cells) {
+        const n = score(cell) + rand() * (1.2 - skill);
+        if (n > bestScore) (bestScore = n), (best = cell);
+      }
+      return best;
+    };
+    // Only what it wants and can pay for is looked for a place for.
+    const can = (k: TowerKind) => !lockOf(s, k) && gold >= costOf(s, k, 1) + reserve;
+    const fighters = () => s.towers.filter((t) => levelOf(t).dmg > 0 && levelOf(t).range > 0).map((t) => t.row * COLS + t.col);
+    const allCells = () => Array.from({ length: COLS * ROWS }, (_, c) => c);
+    let cell = -1;
+    let k: TowerKind = "mine";
+    if (count("mine") < 1 + Math.floor(s.wave / 12) && s.wave >= 2 && s.wave <= 24 && can("mine")) {
+      const nearRoad = new Uint8Array(COLS * ROWS);
+      for (const r of roads) for (const n of [r, ...around(r)]) nearRoad[n] = 1;
+      cell = pickCell(allCells().filter((c) => !nearRoad[c] && open(c)), () => 1);
+    }
+    if (cell < 0 && count("trap") < Math.floor(mine.length / 6) && can("trap")) {
+      const f = fighters();
+      k = "trap";
+      cell = pickCell(roads.filter((c) => c !== s.exit && !s.entries.includes(c) && open(c) && !trodden(s, c)), (c) => traffic[c]! * 4 + f.filter((x) => hexDistance(x, c) <= 2).length);
+    }
+    if (cell < 0 && count("beacon") < Math.floor(mine.length / 8) && can("beacon")) {
+      const f = new Set(fighters());
+      k = "beacon";
+      cell = pickCell(allCells().filter((c) => !isRoad[c] && open(c)), (c) => { const n = around(c).filter((x) => f.has(x)).length; return n >= 3 ? n : 0; });
+    }
+    if (cell >= 0) return act("build", cell % COLS, Math.floor(cell / COLS), k);
+  }
   if (!wantUpgrades && gold >= costOf(s, kind, 1) + reserve) {
     const range = TOWERS[kind].levels[0].range;
     let best = -1;
@@ -2248,17 +2628,23 @@ export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = 
       "Every wave you hold pays gold, more each time. Every tower can be upgraded twice, and sold for 70% of what went into it.",
       "The field is hexes, and every tower's reach is counted in them. Waves come in by every way in, round and round.",
       "Every tenth wave is a boss. Flyers ignore the roads, and mortars cannot hit them.",
+      "Two powers for gold, each once in a while: a meteor on a hex, and a blizzard that slows the whole field.",
+      "Besides towers: walls block a hex of road so the waves walk the long way round (never closing the last way), spikes on the road stab whatever walks over them, a gold mine pays every wave, and a beacon makes the towers round it hit harder.",
       ...(rules.mode === "siege" || rules.mode === "wild"
         ? [
             `${rules.mode === "wild" ? "Wild is Siege and more. " : "Siege: "}Towers may go on the road too, so long as every way in keeps a way to the gate.`,
             "Brutes and bosses smash towers they pass, and go straight through one in their way when that is quicker than going round. A tower knocked down is gone, with nothing back.",
             "Grunts lay new road where it gives them a cheaper way down, a hex at a time. Anything can walk it, and you can build on it.",
+            "Bait, off the road near where brutes walk, draws them off to smash it instead.",
           ]
         : []),
       ...(rules.mode === "wild"
         ? [
             "New creeps: saboteurs tunnel under where towers reach, healers patch up what is near them, bridgers lay planks of road fast, gremlins steal gold from your richest tower, and splitters burst in two.",
-            "Bait lures smashers and gremlins; walls are cheap and block a hex. Towers beside each other work together: frost and tesla shatter, a mortar spotted by a sniper reaches further, and a pack of darts shoots faster.",
+            "From wave 8 some creeps are elites: shielded, armoured, swift or regenerating, and worth twice the gold.",
+            "Towers earn stripes for what they bring down (10, 30 and 80), each a little more damage. A boss at half strength goes wild: faster, and it calls in runners.",
+            "Some waves come with a contract: hold it to its terms (nothing through, build nothing, or clear it against the clock) for a bounty.",
+            "Bait lures smashers and gremlins. Towers beside each other work together: frost and tesla shatter, a mortar spotted by a sniper reaches further, and a pack of darts shoots faster.",
             "Ryan himself walks the walls: send him where it's worst. He grumbles.",
             "Some waves bring weather: an earthquake, fog, a gold rush, or Ryan's mum. After every boss, pick one of three mutators. Whatever gets through comes back next wave with a name, and a hat.",
           ]

@@ -85,17 +85,21 @@ describe("Tower of Ryan: Wild, its rules and presets", () => {
     expect(bulwark.describe(WILD).join(" ")).toMatch(/Ryan/);
   });
 
-  it("shops bait, walls and Ryan only in Wild, and refuses them elsewhere", () => {
+  it("shops Ryan only in Wild, and shows bait locked outside Siege and Wild", () => {
     const w = quiet(1, WILD, 1, true);
     expect(bulwark.view(w).build!.shop.map((i) => i.key)).toEqual([...BULWARK_WILD_TOWERS, "ryan"]);
     const s = quiet(1, SIEGE);
-    expect(bulwark.view(s).build!.shop.map((i) => i.key)).toEqual(BULWARK_TOWERS);
+    expect(bulwark.view(s).build!.shop.map((i) => i.key)).toEqual(BULWARK_WILD_TOWERS);
+    expect(bulwark.view(s).build!.shop.some((i) => i.locked)).toBe(false);
     const spot = beside(s, s.paths[0]![6]!);
-    bulwark.step(s, [cmd("build", ...at(spot), "wall")]);
-    expect(nope(s)).toBe("Only in Wild");
     bulwark.step(s, [cmd("hero", ...at(spot))]);
     expect(nope(s)).toBe("Ryan isn't here");
     expect(s.hero).toBeNull();
+    const c = quiet(1, preset("standard"));
+    const bait = bulwark.view(c).build!.shop.find((i) => i.key === "bait")!;
+    expect(bait.locked).toMatch(/Siege and Wild/);
+    bulwark.step(c, [cmd("build", ...at(beside(c, c.paths[0]![6]!)), "bait")]);
+    expect(nope(c)).toBe(bait.locked);
   });
 });
 
@@ -619,7 +623,7 @@ describe("Tower of Ryan: whole games, played again", () => {
       for (let t = 0; t < bulwark.rate * 60 * 6; t++) bulwark.step(s, [0, 1].map((seat) => bulwark.bot(s, seat, { skill: 0.8, sloppy: 0 }, rand)));
       expect([s.hero, s.offer, s.weather, s.nemesis, s.traitor, s.mutators, s.banks]).toEqual([null, null, null, null, -1, [], []]);
       expect(s.creeps.every((c) => !BULWARK_CREEPS[c.kind].wild)).toBe(true);
-      expect(s.towers.every((t) => (BULWARK_TOWERS as TowerKind[]).includes(t.kind))).toBe(true);
+      expect(s.towers.every((t) => t.kind !== "bait" || rules.mode === "siege")).toBe(true);
     }
   });
 });
