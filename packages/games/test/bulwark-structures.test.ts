@@ -350,6 +350,33 @@ describe("Tower of Ryan: Wild's stripes, wild bosses and contracts", () => {
   });
 });
 
+describe("Tower of Ryan: what the screens are told to picture", () => {
+  it("says what each sniper shot and meteor took off, and what the next wave brings by kind", () => {
+    const s = quiet(CLASSIC, 13);
+    s.wave = 6;
+    const p = s.paths[0]!;
+    bulwark.step(s, [cmd("build", ...at(beside(s, p[7]!)), "sniper")]);
+    const c = walker(s, "grunt", p[7]!, 1e6);
+    c.hold = 1e9;
+    const shots: number[] = [];
+    run(s, 400, () => (s.events.forEach((e) => e.kind === "snipe" && shots.push(e.hurt!)), shots.length >= 2));
+    expect(shots.length).toBeGreaterThanOrEqual(2);
+    expect(shots.every((n) => n > 0)).toBe(true);
+    expect(1e6 - c.hp).toBe(shots.reduce((a, b) => a + b, 0));
+    // Something big standing still where the meteor falls.
+    const still = walker(s, "grunt", p[4]!, 1e6);
+    still.pace = 0;
+    bulwark.step(s, [power("meteor", p[4]!)]);
+    let landed = 0;
+    run(s, BULWARK_METEOR_FALL + 3, () => (s.events.forEach((e) => e.kind === "meteor-hit" && (landed = e.hurt!)), landed > 0));
+    expect(landed).toBeGreaterThan(0);
+    const next = bulwark.view(s).build!.next!;
+    const sum = next.coming!.reduce((a, k) => a + k.count, 0);
+    expect(sum).toBe(s.next!.spawns.length);
+    expect(next.coming![0]!.tone).toBeTruthy();
+  });
+});
+
 describe("Tower of Ryan: whole games with all of it, played again", () => {
   for (const id of ["standard", "siege", "wild"]) {
     it(`plays ${id}, the computer building the lot, the same from its commands alone`, () => {

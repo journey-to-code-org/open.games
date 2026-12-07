@@ -972,6 +972,18 @@ function preview(spawns: readonly Spawn[], s?: BulwarkState): string {
   return words.join(", ");
 }
 
+/** What a wave brings, kind by kind in the order they first come, for the screens to picture: the nemesis by name. */
+function coming(spawns: readonly Spawn[], s: BulwarkState): { kind: string; count: number; tone: string; label?: string }[] {
+  const out: { kind: string; count: number; tone: string; label?: string }[] = [];
+  for (const sp of spawns) {
+    const name = sp.nemesis && s.nemesis ? s.nemesis.name : undefined;
+    const have = out.find((o) => o.kind === sp.kind && o.label === name);
+    if (have) have.count++;
+    else out.push({ kind: sp.kind, count: 1, tone: CREEPS[sp.kind].tone, ...(name ? { label: name } : {}) });
+  }
+  return out;
+}
+
 const sendBonus = (s: BulwarkState) => (s.next ? Math.max(0, Math.floor(((s.next.at - s.tick) * (4 + s.next.wave)) / (RATE * 4))) : 0);
 /** Seats still in the game: in Rivals, those with lives left; otherwise everyone. */
 const playing = (s: BulwarkState) => Array.from({ length: s.seats }, (_, seat) => seat).filter((seat) => !rivals(s) || s.livesBy[seat]! > 0);
@@ -1823,14 +1835,17 @@ function landMeteors(s: BulwarkState, hexes: Map<Creep, number>) {
   const full = meteorHit(s.wave);
   for (const m of due) {
     let any = 0;
+    let dealt = 0;
     for (const c of s.creeps) {
       if (c.hp <= 0 || c.under) continue;
       const d = hexDistance(m.cell, hexes.get(c)!);
       if (d > 2) continue;
+      const was = c.hp;
       hurt(s, c, d <= 1 ? full : Math.floor(full / 2), true, m.seat);
+      dealt += was - Math.max(0, c.hp);
       any++;
     }
-    say(s, "meteor-hit", ...cellCentre(m.cell), { seat: m.seat, amount: any, tone: "orange" });
+    say(s, "meteor-hit", ...cellCentre(m.cell), { seat: m.seat, amount: any, tone: "orange", hurt: dealt });
   }
 }
 
@@ -2150,8 +2165,10 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
         at = nearest;
       }
     } else {
+      const was = Math.max(0, target.hp);
       hit(target, level.dmg, false);
-      say(s, t.kind === "sniper" ? "snipe" : "shot", tx, ty, { to: [x, y], tone, level: t.level });
+      // A sniper's shot says how much it took off: the screens show the big ones.
+      say(s, t.kind === "sniper" ? "snipe" : "shot", tx, ty, { to: [x, y], tone, level: t.level, ...(t.kind === "sniper" ? { hurt: was - Math.max(0, target.hp) } : {}) });
     }
   }
 
@@ -2257,7 +2274,7 @@ function buildOf(s: BulwarkState): ArcadeBuild {
     }),
     next:
       s.next && s.phase === "play"
-        ? { wave: s.next.wave, inTicks: Math.max(0, s.next.at - s.tick), bonus: sendBonus(s), preview: preview(s.next.spawns, s), ...(s.next.weather ? { weather: named(BULWARK_WEATHER, s.next.weather) } : {}) }
+        ? { wave: s.next.wave, inTicks: Math.max(0, s.next.at - s.tick), bonus: sendBonus(s), preview: preview(s.next.spawns, s), coming: coming(s.next.spawns, s), ...(s.next.weather ? { weather: named(BULWARK_WEATHER, s.next.weather) } : {}) }
         : null,
     ...(rivals(s) ? { banks: [...s.banks], livesBy: [...s.livesBy] } : {}),
     ...(s.offer ? { offer: s.offer.map((m) => named(BULWARK_MUTATOR, m)) } : {}),

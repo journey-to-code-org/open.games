@@ -162,6 +162,8 @@ A Siege game's `closed` is empty: any hex may be tried, and the game says why no
 - A boss brought to half goes wild once: half again as fast, and five runners come in behind it (`enraged`).
 - From wave 3, one wave in two (never a boss's) comes with a contract (`build.contract`, `contract`, `contract-broken`, `contract-paid`): let nothing through, build and upgrade nothing, or clear the wave within 45 seconds (`inTicks`). Held, it pays `30 + 10 × wave` gold to everyone, and five times that in points.
 
+**For the screens (0.1.53).** A sniper's `snipe` event and a meteor's `meteor-hit` say in `hurt` how much they took off (so big hits can be shown), and `build.next.coming` lists what the next wave brings kind by kind (`kind`, `count`, `tone`, and the nemesis's name in `label`), in the order they first come, for a picture of the wave.
+
 **Elites (Wild, 0.1.52).** From wave 8 (`BULWARK_ELITE_FROM`), one creep in 25, and one more in 100 each wave up to one in three, is an elite (`elite`, `mark: "elite"`, its name in `label`), worth twice the gold: shielded (shrugs off its first four hits; `level` is how many are left, an `unshield` event when it's gone), armoured (five more armour, 30% more in it), swift (40% faster) or regenerating (a fiftieth back every second, 30% more in it). Not bosses, mums, splitlings or the nemesis.
 
 **Ascension** (`ascension`, 0 to 10, any mode but the Original): levels of handicap, each on top of those below (`BULWARK_ASCENSION`). Reaching wave 30 sets `cleared` and says so (`cleared`, with the level in `amount`); the screen keeps the highest cleared.

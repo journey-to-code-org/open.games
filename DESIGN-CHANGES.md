@@ -3,6 +3,15 @@
 The calls made where a request left room, and why, newest first. The screens and sounds are in
 open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
+## What the screens need for a better-looking game (0.1.53, branch `feat/bulwark-looks`)
+
+Asked for (in open.parlor): a long list of visual improvements, among them damage numbers on big hits and a wave intro picturing what's coming. Two small things the screens couldn't work out for themselves:
+
+- `hurt` on `snipe` and `meteor-hit` events (`ArcadeEvent.hurt`): how much the shot took off. Call: only these two, the ones worth a number on screen; finishing blows are already marked by the bounty's `+N`.
+- `build.next.coming`: the next wave by kind, in the order they first come, with each kind's tone and the nemesis by name. Call: the `preview` string stays as it was, for anything that reads it.
+
+No change to play: recorded games replay as before.
+
 ## Powers, stripes, wild bosses and contracts (0.1.52, same branch)
 
 Asked for: "keep on iterating on more fun and challenging concepts".

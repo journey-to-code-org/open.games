@@ -94,6 +94,8 @@ export interface ArcadeEvent {
   tone?: string;
   /** How strong what made it is: a tower's level, 1 to 3. */
   level?: number;
+  /** How much it took off what it hit, where that is worth showing (Tower of Ryan's sniper shots and meteors). */
+  hurt?: number;
 }
 
 /**
@@ -137,7 +139,16 @@ export interface ArcadeBuild {
   /** Squares of road being laid now. */
   works?: number[];
   /** The wave to come: when it comes by itself, what sending it now pays, and what is in it. Null while one is still coming on. */
-  next: { wave: number; inTicks: number; bonus: number; preview: string; /** What comes with it, by name. */ weather?: { key: string; label: string; hint: string; tone: string } } | null;
+  next: {
+    wave: number;
+    inTicks: number;
+    bonus: number;
+    preview: string;
+    /** What comes with it, by name. */
+    weather?: { key: string; label: string; hint: string; tone: string };
+    /** What the wave brings, kind by kind in the order they first come (a named one, the nemesis, apart). */
+    coming?: { kind: string; count: number; tone: string; label?: string }[];
+  } | null;
   /** Each seat's own gold and lives, where every seat has its own (Rivals): `bank` and `lives` are then seat 0's. */
   banks?: number[];
   livesBy?: number[];
