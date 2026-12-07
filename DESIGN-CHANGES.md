@@ -3,6 +3,19 @@
 The calls made where a request left room, and why, newest first. The screens and sounds are in
 open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
+## Perfect streaks (Wild, 0.1.53, same branch)
+
+Asked for: "run through this game again to make sure its incredibly fun and addictive". A playtest by simulation came first: bot games at three skills, every mode, measured.
+
+**Findings**
+- Runs end almost only at bosses. In Wild, 20 of 21 lost lives' worth of leaks were bosses, and deaths bunch at waves 11–12, 21–23 and 32–33. In Standard it's bosses and flyers.
+- Between bosses almost nothing gets through. The waves in between had nothing at stake.
+
+**The change:** a perfect streak, for something to protect on every wave. Each wave held with nothing through pays more than the last (4 gold a wave of the streak, up to ten, and points), and one leak loses it.
+- Calls: Wild only, so Classic and Siege games recorded before still replay exactly; the parlor's run-long goals (feats, best wave) cover every mode without touching the rules.
+- Bosses are left as the walls they are: they're the runs' big moments, and the meteor is the answer to them.
+- With streaks the same bots' Wild runs go a little longer (median around wave 22, some past 50); the deaths still come at bosses.
+
 ## What the screens need for a better-looking game (0.1.53, branch `feat/bulwark-looks`)
 
 Asked for (in open.parlor): a long list of visual improvements, among them damage numbers on big hits and a wave intro picturing what's coming. Two small things the screens couldn't work out for themselves:

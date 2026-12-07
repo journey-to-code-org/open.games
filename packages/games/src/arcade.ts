@@ -171,6 +171,8 @@ export interface ArcadeBuild {
    * each seat may use it again (0: ready); `aimed`, it is dropped on a cell, otherwise it is the whole field.
    */
   powers?: { key: string; label: string; hint: string; cost: number; tone: string; aimed: boolean; wait: number[] }[];
+  /** Waves held in a row with nothing through (Tower of Ryan's Wild), each paying more than the last. */
+  streak?: number;
   /** A bounty on this wave, paid if it holds (Tower of Ryan's Wild): broken once it can no longer be met. */
   contract?: { key: string; label: string; hint: string; reward: number; broken: boolean; /** Ticks left, for one against the clock. */ inTicks?: number };
 }

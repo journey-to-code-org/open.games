@@ -337,6 +337,39 @@ describe("Tower of Ryan: Wild's stripes, wild bosses and contracts", () => {
     expect(s.contract.broken).toBe(true);
   });
 
+  it("a perfect streak pays more each wave held with nothing through, and ends when something gets through", () => {
+    const s = quiet(WILD, 14);
+    s.wave = 3;
+    // A wave seen off: the field cleared, and the next one called in.
+    const wave = () => {
+      for (let i = 0; i < 400 && !s.next; i++) {
+        s.creeps = [];
+        s.queue = [];
+        bulwark.step(s, []);
+      }
+      s.next!.at = s.tick + 1;
+      bulwark.step(s, []);
+    };
+    wave();
+    expect(s.streak).toBe(1);
+    wave();
+    expect(s.streak).toBe(2);
+    expect(bulwark.view(s).build!.streak).toBe(2);
+    // Something through: the streak is gone, and the next wave pays no streak.
+    s.streak = 4;
+    walker(s, "runner", s.exit, 5);
+    run(s, 200, () => s.events.some((e) => e.kind === "streak-lost"));
+    expect(s.streak).toBe(0);
+    wave();
+    expect(s.streak ?? 0).toBe(0);
+    // Not in Classic.
+    const c = quiet(CLASSIC, 14);
+    c.wave = 3;
+    c.next!.at = c.tick + 1;
+    bulwark.step(c, []);
+    expect(c.streak).toBeUndefined();
+  });
+
   it("splitlings don't inherit their splitter's gift", () => {
     const s = quiet(WILD, 12);
     const c = walker(s, "splitter", s.paths[0]![5]!, 1);

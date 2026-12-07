@@ -538,6 +538,9 @@ export interface BulwarkState {
   meteors?: { cell: number; at: number; seat: number }[];
   /** Wild: this wave's contract, if it has one. */
   contract?: { kind: BulwarkContract; reward: number; broken: boolean; until: number } | null;
+  /** Wild: waves held in a row with nothing through, and whether something has got through this wave. */
+  streak?: number;
+  leakedThisWave?: boolean;
 }
 
 const IDLE: BulwarkInput = { n: 0, cmd: "none", col: 0, row: 0, kind: "dart" };
@@ -1044,6 +1047,7 @@ function startWave(s: BulwarkState, early: boolean, seat = 0) {
     }
   }
   settleContract(s);
+  settleStreak(s);
   s.wave = s.next.wave;
   // Rivals: every seat still in gets its own copy of the wave, at its own way in.
   const spawns = rivals(s) ? s.next.spawns.flatMap((sp) => playing(s).map((owner) => ({ ...sp, owner }))) : s.next.spawns;
@@ -1870,6 +1874,22 @@ function settleContract(s: BulwarkState) {
   }
   s.contract = null;
 }
+/** Wild: gold for each wave in a row held with nothing through, this many per wave of the streak, up to ten. */
+export const BULWARK_STREAK_GOLD = 4;
+/** Wild: the wave that was on is over: held with nothing through, the streak grows and pays. */
+function settleStreak(s: BulwarkState) {
+  if (!wild(s) || s.wave <= 0) return;
+  if (s.leakedThisWave) {
+    s.leakedThisWave = false;
+    return;
+  }
+  s.streak = (s.streak ?? 0) + 1;
+  const gold = BULWARK_STREAK_GOLD * Math.min(10, s.streak);
+  for (const who of rivals(s) ? playing(s) : [0]) earn(s, who, gold);
+  s.scores = s.scores.map((n, who) => (rivals(s) && s.livesBy[who]! <= 0 ? n : n + gold * 5));
+  say(s, "streak", W / 2, H / 2 - 400, { amount: s.streak, text: `Perfect ×${s.streak} +${gold}`, tone: "gold" });
+}
+
 /** Wild: a contract for the wave starting now (from the third, never a boss's), one time in two. */
 function offerContract(s: BulwarkState) {
   if (!wild(s) || s.wave < 3 || s.wave % 10 === 0) return;
@@ -1990,7 +2010,15 @@ function through(s: BulwarkState, c: Creep) {
   const [gx, gy] = cellCentre(s.exit);
   const at: [number, number] = [gx, Math.min(H - 150, gy + CELL)];
   s.leaked++;
-  if (c.kind !== "mum") breakContract(s, "flawless");
+  if (c.kind !== "mum") {
+    breakContract(s, "flawless");
+    // Wild: the perfect streak is over.
+    if (wild(s) && !s.leakedThisWave) {
+      s.leakedThisWave = true;
+      if ((s.streak ?? 0) >= 3) say(s, "streak-lost", W / 2, H / 2 - 400, { amount: s.streak, text: `Streak lost (${s.streak})`, tone: "red" });
+      s.streak = 0;
+    }
+  }
   if (c.kind === "mum") {
     // Mum costs no lives, only dignity: points off everyone (and gold off nobody).
     const off = 200 * Math.max(1, s.wave);
@@ -2287,6 +2315,7 @@ function buildOf(s: BulwarkState): ArcadeBuild {
       const p = BULWARK_POWER[key];
       return { key, label: p.label, hint: p.hint, cost: p.cost(Math.max(1, s.wave)), tone: p.tone, aimed: p.aimed, wait: Array.from({ length: s.seats }, (_, seat) => Math.max(0, (s.ready?.[key]?.[seat] ?? 0) - s.tick)) };
     }),
+    ...(s.streak ? { streak: s.streak } : {}),
     ...(s.contract
       ? {
           contract: {
@@ -2660,6 +2689,7 @@ export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = 
             "New creeps: saboteurs tunnel under where towers reach, healers patch up what is near them, bridgers lay planks of road fast, gremlins steal gold from your richest tower, and splitters burst in two.",
             "From wave 8 some creeps are elites: shielded, armoured, swift or regenerating, and worth twice the gold.",
             "Towers earn stripes for what they bring down (10, 30 and 80), each a little more damage. A boss at half strength goes wild: faster, and it calls in runners.",
+            "Hold waves in a row with nothing through for a perfect streak: each pays more gold than the last, up to ten, until something gets through.",
             "Some waves come with a contract: hold it to its terms (nothing through, build nothing, or clear it against the clock) for a bounty.",
             "Bait lures smashers and gremlins. Towers beside each other work together: frost and tesla shatter, a mortar spotted by a sniper reaches further, and a pack of darts shoots faster.",
             "Ryan himself walks the walls: send him where it's worst. He grumbles.",
