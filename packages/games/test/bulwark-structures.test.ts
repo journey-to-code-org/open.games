@@ -11,6 +11,7 @@ import {
   BULWARK_POWER,
   BULWARK_RANKS,
   BULWARK_HEX,
+  BULWARK_MAPS,
   BULWARK_PRESETS,
   BULWARK_ROAD_KINDS,
   BULWARK_SIEGE_TOWERS,
@@ -235,6 +236,52 @@ describe("Tower of Ryan: Wild's elites", () => {
 });
 
 const power = (p: "meteor" | "freeze", cell = 0): BulwarkInput => ({ ...cmd("power", ...at(cell)), power: p });
+
+describe("Tower of Ryan: the ballista, named fields, a wild boss at the gate", () => {
+  it("a ballista hits a flyer three times as hard as anything on foot", () => {
+    const bolt = (kind: "grunt" | "flyer") => {
+      const s = quiet(CLASSIC, 15);
+      const p = s.paths[0]!;
+      const spot = beside(s, p[7]!);
+      bulwark.step(s, [cmd("build", ...at(spot), "ballista")]);
+      expect(built(s, spot)?.kind).toBe("ballista");
+      const c = walker(s, kind, p[7]!, 1e6);
+      c.hold = 1e9;
+      run(s, 120, () => s.events.some((e) => e.kind === "bolt"));
+      return 1e6 - c.hp;
+    };
+    expect(bolt("grunt")).toBe(16);
+    expect(bolt("flyer")).toBe(48);
+  });
+
+  it("lays a named field the same whatever the seed, and keeps none in a daily run", () => {
+    const a = bulwark.newGame(bulwark.normalize({ ...WILD, map: "valley" }), 1, 1) as BulwarkState;
+    const b = bulwark.newGame(bulwark.normalize({ ...WILD, map: "valley" }), 1, 999) as BulwarkState;
+    expect(a.road).toEqual(b.road);
+    expect(a.entries).toEqual(b.entries);
+    const c = bulwark.newGame(bulwark.normalize({ ...WILD, map: "caves" }), 1, 1) as BulwarkState;
+    expect(c.entries).toHaveLength(3);
+    expect(c.road).not.toEqual(a.road);
+    expect(bulwark.normalize({ ...WILD, map: "nowhere" }).map).toBeUndefined();
+    expect(bulwark.normalize({ ...WILD, map: "valley", day: "2026-12-06" }).map).toBeUndefined();
+    expect(Object.keys(BULWARK_MAPS)).toHaveLength(4);
+  });
+
+  it("a boss through the gate in Wild costs lives by the fight left in it (two at least)", () => {
+    const lose = (hp: number, rules: BulwarkRules) => {
+      const s = quiet(rules, 16);
+      s.lives = 20;
+      const b = walker(s, "boss", s.exit, 1000);
+      b.hp = hp;
+      run(s, 400, () => s.lives < 20);
+      return 20 - s.lives;
+    };
+    expect(lose(1000, WILD)).toBe(10);
+    expect(lose(500, WILD)).toBe(5);
+    expect(lose(50, WILD)).toBe(2);
+    expect(lose(50, SIEGE)).toBe(10);
+  });
+});
 
 describe("Tower of Ryan: powers", () => {
   it("a meteor lands where it was called, a moment later, on everything near, and then has to wait", () => {

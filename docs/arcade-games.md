@@ -162,6 +162,16 @@ A Siege game's `closed` is empty: any hex may be tried, and the game says why no
 - A boss brought to half goes wild once: half again as fast, and five runners come in behind it (`enraged`).
 - From wave 3, one wave in two (never a boss's) comes with a contract (`build.contract`, `contract`, `contract-broken`, `contract-paid`): let nothing through, build and upgrade nothing, or clear the wave within 45 seconds (`inTicks`). Held, it pays `30 + 10 × wave` gold to everyone, and five times that in points.
 
+**The ballista, named fields, wild bosses at the gate (0.1.53).**
+
+- **The ballista** (`ballista`, every mode but the Original): a tower that goes for anything in the air first and hits it `extra` percent as hard (300: three times), and anything on foot at its plain damage. A `bolt` event per shot.
+- **`rules.map`**: one of `BULWARK_MAPS` (Long Valley, Three Caves, The Short Cut, The Tangle) lays that field's roads whatever the seed; the waves still come from the seed. Not with a daily run, whose field is the day's.
+- **A boss through the gate in Wild** costs lives by the fight left in it: ten at full health, two at the least.
+- **The computer player:**
+  - keeps a meteor's price back before and during a boss wave, and calls it on a boss nearing the gate;
+  - builds a ballista near the gate once flyers come;
+  - walls the road where that sends the waves furthest round past its towers.
+
 **Perfect streaks (Wild, 0.1.53).** Every wave held with nothing through (Ryan's mum aside) adds one to `streak` and pays `4 × streak` gold (the streak counted up to ten) and five times that in points, at the start of the next wave (`streak` event). Anything through ends it (`streak-lost`, once the streak was three or more). `build.streak` shows it.
 
 **For the screens (0.1.53).** A sniper's `snipe` event and a meteor's `meteor-hit` say in `hurt` how much they took off (so big hits can be shown), and `build.next.coming` lists what the next wave brings kind by kind (`kind`, `count`, `tone`, and the nemesis's name in `label`), in the order they first come, for a picture of the wave.

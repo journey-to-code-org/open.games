@@ -613,7 +613,7 @@ describe("Tower of Ryan: whole games, played again", () => {
       const score = bulwark.summary(state).score;
       expect(verifyScore(bulwark, rules, seats, 31, rec.log, score)).toBe(true);
       expect(verifyScore(bulwark, rules, seats, 31, rec.log, score + 1)).toBe(false);
-    });
+    }, 30_000);
   }
 
   it("keeps Classic and Siege free of all of it", () => {

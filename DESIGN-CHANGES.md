@@ -3,6 +3,27 @@
 The calls made where a request left room, and why, newest first. The screens and sounds are in
 open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
+## The ballista, named fields, a fairer boss in Wild, smarter bots (0.1.53, same branch)
+
+Asked for: the follow-up list, "implement each of these besides shipping it".
+
+- **Flyers got through Standard more than anything but bosses.**
+  - The fix is a ballista: anti-air first, three times as hard on flyers, plain against the rest.
+  - Call: a new tower in every mode but the Original rather than changing an old one. Classic's and Siege's recorded games still replay, since they never built one.
+  - With it, the same bots' Standard games stop leaking flyers altogether.
+- **Bosses ended runs all at once.**
+  - In Wild, a boss through now costs lives by the health left in it (ten at full, two at the least), so wearing one down always counts.
+  - Call: Wild only; Classic and Siege keep the flat ten, so their recordings replay.
+- **The computer player:**
+  - keeps a meteor's price back for a boss wave and calls it on a boss nearing the gate;
+  - builds a ballista near the gate once flyers come;
+  - walls the road where that sends the waves furthest round past its towers.
+
+  Teammate and rival bots now play noticeably better (the same bots' Wild runs went from around wave 22 to 32–62). The bot is only an opponent or a partner, never a recorded game, so this changes no replay.
+- **Named fields:** Long Valley (two long winding roads), Three Caves (three long ways in), The Short Cut (one way in runs nearly straight to the gate) and The Tangle (the most road of any). Each was picked by measuring thousands of seeds' layouts.
+  - Call: the field only, by a fixed seed of its own; the waves still come from the game's seed, so a named field plays differently each time but always on the same roads.
+  - Not with the daily run.
+
 ## Perfect streaks (Wild, 0.1.53, same branch)
 
 Asked for: "run through this game again to make sure its incredibly fun and addictive". A playtest by simulation came first: bot games at three skills, every mode, measured.
