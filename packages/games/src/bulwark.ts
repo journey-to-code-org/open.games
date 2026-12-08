@@ -167,9 +167,10 @@ export interface BulwarkInput {
   /**
    * build, upgrade, sell (the hex at col, row); send (the next wave, early). Wild: hero (Ryan walks
    * to col, row; "build" with kind "ryan" is the same), pick (mutator number col, 0 to 2). Rivals
-   * and the traitor: raid (send creeps at seat col; the traitor's go at the gate).
+   * and the traitor: raid (send creeps at seat col; the traitor's go at the gate). Undo: the last
+   * thing this seat built, back for everything it cost (see `undoable`).
    */
-  cmd: "none" | "build" | "upgrade" | "sell" | "send" | "hero" | "pick" | "raid" | "power";
+  cmd: "none" | "build" | "upgrade" | "sell" | "send" | "hero" | "pick" | "raid" | "power" | "undo";
   /** The cell: for building, where; for upgrading and selling, whose. */
   col: number;
   row: number;
@@ -421,6 +422,8 @@ interface Tower {
   maxHp: number;
   /** Wild: what it has brought down (its stripes come of it). */
   kills?: number;
+  /** It has hit something: it can't be taken back (`undo`) for all it cost. */
+  used?: true;
 }
 interface Creep {
   id: number;
@@ -498,6 +501,8 @@ interface Spawn {
 }
 
 export interface BulwarkState {
+  /** What each seat built last, and in which wave: it can be taken back while that wave is the last to start (`undoable`). */
+  lastBuilt?: ({ id: number; wave: number } | null)[];
   rules: BulwarkRules;
   seats: number;
   rng: number;
@@ -568,7 +573,7 @@ export interface BulwarkState {
 const IDLE: BulwarkInput = { n: 0, cmd: "none", col: 0, row: 0, kind: "dart" };
 const clamp = (n: number, low: number, high: number) => (n < low ? low : n > high ? high : n);
 const whole = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? Math.trunc(n) + 0 : 0);
-const CMDS = ["none", "build", "upgrade", "sell", "send", "hero", "pick", "raid", "power"];
+const CMDS = ["none", "build", "upgrade", "sell", "send", "hero", "pick", "raid", "power", "undo"];
 
 function safeInput(given: unknown): BulwarkInput {
   if (!given || typeof given !== "object") return IDLE;
@@ -1767,6 +1772,17 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
   }
   if (input.cmd === "raid") return raid(s, seat, input.col);
   if (input.cmd === "power") return callPower(s, seat, input.power, input.row * COLS + input.col);
+  if (input.cmd === "undo") {
+    const back = undoable(s, seat);
+    if (!back) return refuse("Nothing to take back");
+    const [ux, uy] = centre(back.col, back.row);
+    earn(s, seat, back.spent);
+    s.towers = s.towers.filter((t) => t !== back);
+    s.lastBuilt![seat] = null;
+    if (shiftsGround(s, back.kind)) groundChanged(s);
+    say(s, "sold", ux, uy, { seat, amount: back.spent, text: `+${back.spent}` });
+    return;
+  }
   const standing = towerAt(s, input.col, input.row);
   const kind = input.kind === "ryan" ? "dart" : input.kind;
   if (input.cmd === "build") {
@@ -1786,7 +1802,9 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     }
     earn(s, seat, -cost);
     const hp = hpAt(s, kind, 1);
-    s.towers.push({ id: s.nextId++, kind, col: input.col, row: input.row, level: 1, cool: 0, spent: cost, seat, aim: 27000, hp, maxHp: hp });
+    const id = s.nextId++;
+    s.towers.push({ id, kind, col: input.col, row: input.row, level: 1, cool: 0, spent: cost, seat, aim: 27000, hp, maxHp: hp });
+    (s.lastBuilt ??= Array.from({ length: s.seats }, () => null))[seat] = { id, wave: s.wave };
     if (shiftsGround(s, kind)) groundChanged(s);
     breakContract(s, "frugal");
     say(s, "built", x, y, { seat, tone: TOWERS[kind].tone, level: 1 });
@@ -1818,6 +1836,22 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     say(s, "sold", x, y, { seat, amount: back, text: `+${back}` });
   }
 }
+/** Kinds that change a wave without hitting anything: taken back only with nothing on the field. */
+const QUIET_KINDS: TowerKind[] = ["wall", "bait", "beacon", "mine"];
+
+/**
+ * What `seat` can take back for all it cost: the last thing it built, if no wave has started since,
+ * it hasn't hit anything (or, for a wall and the like, nothing is on the field), and it's whole.
+ */
+function undoable(s: BulwarkState, seat: number): Tower | null {
+  const last = s.lastBuilt?.[seat];
+  if (!last || last.wave !== s.wave || s.phase === "over") return null;
+  const t = s.towers.find((x) => x.id === last.id);
+  if (!t || t.used || t.hp < t.maxHp) return null;
+  if (QUIET_KINDS.includes(t.kind) && s.creeps.some((c) => c.hp > 0)) return null;
+  return t;
+}
+
 const sellValue = (t: Tower, s?: BulwarkState) => {
   const share = s && has(s, "pincher") ? 4 : 7;
   return t.hp >= t.maxHp ? Math.floor((t.spent * share) / 10) : Math.floor((t.spent * share * t.hp) / (10 * t.maxHp));
@@ -2125,6 +2159,7 @@ function step(s: BulwarkState, inputs: readonly (BulwarkInput | null | undefined
     const hit = (c: Creep, dmg: number, piercing: boolean) => {
       if (misses) return;
       const alive = c.hp > 0;
+      t.used = true;
       hurt(s, c, dmg, piercing, t.seat);
       if (alive && c.hp <= 0 && wild(s)) {
         const before = rankOf(t.kills ?? 0);
@@ -2324,6 +2359,11 @@ function buildOf(s: BulwarkState): ArcadeBuild {
     bank: rivals(s) ? s.banks[0]! : s.bank,
     lives: rivals(s) ? s.livesBy[0]! : s.lives,
     shop,
+    // What each seat could take back now (null where nothing): the tower, and what it'd give back.
+    undo: Array.from({ length: s.seats }, (_, seat) => {
+      const t = undoable(s, seat);
+      return t ? { col: t.col, row: t.row, label: TOWERS[t.kind].label, back: t.spent } : null;
+    }),
     built: s.towers.map((t) => {
       const next = TOWERS[t.kind].levels[t.level] ? costOf(s, t.kind, t.level + 1) : null;
       const combo = comboOf(s, t, by);
@@ -2773,7 +2813,7 @@ export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = 
   controls: [
     "Pick a tower from the shop, then tap or click a hex beside a road to build it there.",
     "Tap a tower to see its reach, upgrade it or sell it.",
-    "Keys 1 to 5 (to 8 in Wild) pick a tower or Ryan, U upgrades, S sells, Space sends the next wave early.",
+    "Keys 1 to 5 (to 8 in Wild) pick a tower or Ryan, U upgrades, S sells, Space sends the next wave early, Z takes back what you just built, F plays faster.",
     "The roads are different every game: two or three ways in, joining on the way down to one gate. Flyers go straight from over their way in to the gate.",
   ],
   rate: RATE,

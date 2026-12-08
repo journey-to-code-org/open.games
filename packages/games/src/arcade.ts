@@ -133,6 +133,8 @@ export interface ArcadeBuild {
    * game, and why (shown, so players know it is there to be had elsewhere).
    */
   shop: { key: string; label: string; cost: number; hint: string; range: number; tone: string; road?: boolean; locked?: string }[];
+  /** Each seat's last build, if it can still be taken back for all it cost (`undo`); null where not. */
+  undo?: ({ col: number; row: number; label: string; back: number } | null)[];
   built: { id: number; col: number; row: number; key: string; label: string; level: number; maxLevel: number; /** What the next level costs, or null at the top. */ upgrade: number | null; sell: number; range: number; seat: number; /** What is left of it, 0 to 1000, when it has been hurt. */ health?: number; /** What it makes with the towers beside it, by name ("Shatter"). */ combo?: string; /** Stripes earned by what it has brought down, 0 to 3, and how many. */ rank?: number; kills?: number }[];
   /** Road laid since the game began (squares, as row × cols + col), for a game whose foes lay it (Tower of Ryan's Siege). */
   laid?: number[];

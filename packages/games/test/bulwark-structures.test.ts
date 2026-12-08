@@ -159,6 +159,32 @@ describe("Tower of Ryan: spikes, mines, beacons and bait", () => {
     expect(mined).toEqual([12]);
   });
 
+  it("takes back the last thing built for all it cost, until it's hit something or a wave has started", () => {
+    const s = quiet(CLASSIC);
+    const spot = beside(s, s.paths[0]![8]!);
+    const before = s.bank;
+    bulwark.step(s, [cmd("build", ...at(spot), "dart")]);
+    expect(s.bank).toBeLessThan(before);
+    expect(bulwark.view(s).build!.undo![0]).toMatchObject({ col: at(spot)[0], row: at(spot)[1] });
+    bulwark.step(s, [cmd("undo")]);
+    expect(built(s, spot)).toBeUndefined();
+    expect(s.bank).toBe(before);
+    // Only once: there's nothing more to take back.
+    expect(bulwark.view(s).build!.undo![0]).toBeNull();
+    // A tower that has hit something is the shop's to buy back, at the sell price.
+    bulwark.step(s, [cmd("build", ...at(spot), "dart")]);
+    walker(s, "grunt", s.paths[0]![8]!);
+    run(s, 60, () => !!built(s, spot)?.used);
+    expect(bulwark.view(s).build!.undo![0]).toBeNull();
+    // Nor after the next wave has started.
+    const other = beside(s, s.paths[0]![4]!);
+    s.creeps = [];
+    bulwark.step(s, [cmd("build", ...at(other), "dart")]);
+    s.next!.at = s.tick + 1;
+    run(s, 3, () => s.wave > 0 && s.wave !== (s.lastBuilt?.[0]?.wave ?? -1));
+    expect(bulwark.view(s).build!.undo![0]).toBeNull();
+  });
+
   it("a beacon makes the towers beside it hurt more", () => {
     const hurtBy = (withBeacon: boolean) => {
       const s = quiet(SIEGE, 4);

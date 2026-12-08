@@ -333,3 +333,11 @@ The player's room was **not raised in Classic**. The only way would be a bigger 
 - **Balance.** Over 11 seeds the computer player lasted to waves 13 to 24 in Siege against 13 to 39 in Classic. The numbers (blow strength, hit points, laying time, one crew) were tuned only against that bot, not against people.
 - Whether the routes *look* right on screen, and the sounds (open.parlor).
 - The tests were run with Bun standing in for Vitest (no network here for `npm install`): 2,071 pass. Two unrelated ones, board games' resign/draw and riichi mahjong, ran past Bun's 5 s default timeout and pass with a longer one. The packages were built and type-checked with `tsc` 7, not the repo's TypeScript 5.
+
+## Tower of Ryan: take back what you just built (0.1.53)
+
+Asked for (in the parlor): "undo the last placement: let the last tower or wall come back for a full refund, but only before the next wave starts". The game decides it, so a run with it still plays back the same and the server's check agrees.
+
+- A new command, `undo`: the last thing this seat built comes back for everything put into it (upgrades too). It's added at the end of the commands, so every run recorded before plays back as it did; no recorded run gives it.
+- Only while it's free: no wave has started since it was built, it hasn't hit anything (a tower that has fired is the shop's to buy back at the sell price, as before), and it's whole. A wall, bait, a beacon or a gold mine changes a wave without hitting anything, so one of those comes back only with nothing on the field. Once only: there's nothing more to take back after.
+- The view says, for each seat, what it could take back now (`build.undo`), so the screen shows the button only when it would work. The help line names Z for it and F for playing faster (the parlor's keys).
