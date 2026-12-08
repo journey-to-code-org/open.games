@@ -3,6 +3,49 @@
 The calls made where a request left room, and why, newest first. The screens and sounds are in
 open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
+## The ballista, named fields, a fairer boss in Wild, smarter bots (0.1.53, same branch)
+
+Asked for: the follow-up list, "implement each of these besides shipping it".
+
+- **Flyers got through Standard more than anything but bosses.**
+  - The fix is a ballista: anti-air first, three times as hard on flyers, plain against the rest.
+  - Call: a new tower in every mode but the Original rather than changing an old one. Classic's and Siege's recorded games still replay, since they never built one.
+  - With it, the same bots' Standard games stop leaking flyers altogether.
+- **Bosses ended runs all at once.**
+  - In Wild, a boss through now costs lives by the health left in it (ten at full, two at the least), so wearing one down always counts.
+  - Call: Wild only; Classic and Siege keep the flat ten, so their recordings replay.
+- **The computer player:**
+  - keeps a meteor's price back for a boss wave and calls it on a boss nearing the gate;
+  - builds a ballista near the gate once flyers come;
+  - walls the road where that sends the waves furthest round past its towers.
+
+  Teammate and rival bots now play noticeably better (the same bots' Wild runs went from around wave 22 to 32–62). The bot is only an opponent or a partner, never a recorded game, so this changes no replay.
+- **Named fields:** Long Valley (two long winding roads), Three Caves (three long ways in), The Short Cut (one way in runs nearly straight to the gate) and The Tangle (the most road of any). Each was picked by measuring thousands of seeds' layouts.
+  - Call: the field only, by a fixed seed of its own; the waves still come from the game's seed, so a named field plays differently each time but always on the same roads.
+  - Not with the daily run.
+
+## Perfect streaks (Wild, 0.1.53, same branch)
+
+Asked for: "run through this game again to make sure its incredibly fun and addictive". A playtest by simulation came first: bot games at three skills, every mode, measured.
+
+**Findings**
+- Runs end almost only at bosses. In Wild, 20 of 21 lost lives' worth of leaks were bosses, and deaths bunch at waves 11–12, 21–23 and 32–33. In Standard it's bosses and flyers.
+- Between bosses almost nothing gets through. The waves in between had nothing at stake.
+
+**The change:** a perfect streak, for something to protect on every wave. Each wave held with nothing through pays more than the last (4 gold a wave of the streak, up to ten, and points), and one leak loses it.
+- Calls: Wild only, so Classic and Siege games recorded before still replay exactly; the parlor's run-long goals (feats, best wave) cover every mode without touching the rules.
+- Bosses are left as the walls they are: they're the runs' big moments, and the meteor is the answer to them.
+- With streaks the same bots' Wild runs go a little longer (median around wave 22, some past 50); the deaths still come at bosses.
+
+## What the screens need for a better-looking game (0.1.53, branch `feat/bulwark-looks`)
+
+Asked for (in open.parlor): a long list of visual improvements, among them damage numbers on big hits and a wave intro picturing what's coming. Two small things the screens couldn't work out for themselves:
+
+- `hurt` on `snipe` and `meteor-hit` events (`ArcadeEvent.hurt`): how much the shot took off. Call: only these two, the ones worth a number on screen; finishing blows are already marked by the bounty's `+N`.
+- `build.next.coming`: the next wave by kind, in the order they first come, with each kind's tone and the nemesis by name. Call: the `preview` string stays as it was, for anything that reads it.
+
+No change to play: recorded games replay as before.
+
 ## Powers, stripes, wild bosses and contracts (0.1.52, same branch)
 
 Asked for: "keep on iterating on more fun and challenging concepts".
@@ -290,3 +333,11 @@ The player's room was **not raised in Classic**. The only way would be a bigger 
 - **Balance.** Over 11 seeds the computer player lasted to waves 13 to 24 in Siege against 13 to 39 in Classic. The numbers (blow strength, hit points, laying time, one crew) were tuned only against that bot, not against people.
 - Whether the routes *look* right on screen, and the sounds (open.parlor).
 - The tests were run with Bun standing in for Vitest (no network here for `npm install`): 2,071 pass. Two unrelated ones, board games' resign/draw and riichi mahjong, ran past Bun's 5 s default timeout and pass with a longer one. The packages were built and type-checked with `tsc` 7, not the repo's TypeScript 5.
+
+## Tower of Ryan: take back what you just built (0.1.53)
+
+Asked for (in the parlor): "undo the last placement: let the last tower or wall come back for a full refund, but only before the next wave starts". The game decides it, so a run with it still plays back the same and the server's check agrees.
+
+- A new command, `undo`: the last thing this seat built comes back for everything put into it (upgrades too). It's added at the end of the commands, so every run recorded before plays back as it did; no recorded run gives it.
+- Only while it's free: no wave has started since it was built, it hasn't hit anything (a tower that has fired is the shop's to buy back at the sell price, as before), and it's whole. A wall, bait, a beacon or a gold mine changes a wave without hitting anything, so one of those comes back only with nothing on the field. Once only: there's nothing more to take back after.
+- The view says, for each seat, what it could take back now (`build.undo`), so the screen shows the button only when it would work. The help line names Z for it and F for playing faster (the parlor's keys).

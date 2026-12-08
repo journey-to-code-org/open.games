@@ -11,6 +11,7 @@ import {
   BULWARK_POWER,
   BULWARK_RANKS,
   BULWARK_HEX,
+  BULWARK_MAPS,
   BULWARK_PRESETS,
   BULWARK_ROAD_KINDS,
   BULWARK_SIEGE_TOWERS,
@@ -158,6 +159,32 @@ describe("Tower of Ryan: spikes, mines, beacons and bait", () => {
     expect(mined).toEqual([12]);
   });
 
+  it("takes back the last thing built for all it cost, until it's hit something or a wave has started", () => {
+    const s = quiet(CLASSIC);
+    const spot = beside(s, s.paths[0]![8]!);
+    const before = s.bank;
+    bulwark.step(s, [cmd("build", ...at(spot), "dart")]);
+    expect(s.bank).toBeLessThan(before);
+    expect(bulwark.view(s).build!.undo![0]).toMatchObject({ col: at(spot)[0], row: at(spot)[1] });
+    bulwark.step(s, [cmd("undo")]);
+    expect(built(s, spot)).toBeUndefined();
+    expect(s.bank).toBe(before);
+    // Only once: there's nothing more to take back.
+    expect(bulwark.view(s).build!.undo![0]).toBeNull();
+    // A tower that has hit something is the shop's to buy back, at the sell price.
+    bulwark.step(s, [cmd("build", ...at(spot), "dart")]);
+    walker(s, "grunt", s.paths[0]![8]!);
+    run(s, 60, () => !!built(s, spot)?.used);
+    expect(bulwark.view(s).build!.undo![0]).toBeNull();
+    // Nor after the next wave has started.
+    const other = beside(s, s.paths[0]![4]!);
+    s.creeps = [];
+    bulwark.step(s, [cmd("build", ...at(other), "dart")]);
+    s.next!.at = s.tick + 1;
+    run(s, 3, () => s.wave > 0 && s.wave !== (s.lastBuilt?.[0]?.wave ?? -1));
+    expect(bulwark.view(s).build!.undo![0]).toBeNull();
+  });
+
   it("a beacon makes the towers beside it hurt more", () => {
     const hurtBy = (withBeacon: boolean) => {
       const s = quiet(SIEGE, 4);
@@ -235,6 +262,52 @@ describe("Tower of Ryan: Wild's elites", () => {
 });
 
 const power = (p: "meteor" | "freeze", cell = 0): BulwarkInput => ({ ...cmd("power", ...at(cell)), power: p });
+
+describe("Tower of Ryan: the ballista, named fields, a wild boss at the gate", () => {
+  it("a ballista hits a flyer three times as hard as anything on foot", () => {
+    const bolt = (kind: "grunt" | "flyer") => {
+      const s = quiet(CLASSIC, 15);
+      const p = s.paths[0]!;
+      const spot = beside(s, p[7]!);
+      bulwark.step(s, [cmd("build", ...at(spot), "ballista")]);
+      expect(built(s, spot)?.kind).toBe("ballista");
+      const c = walker(s, kind, p[7]!, 1e6);
+      c.hold = 1e9;
+      run(s, 120, () => s.events.some((e) => e.kind === "bolt"));
+      return 1e6 - c.hp;
+    };
+    expect(bolt("grunt")).toBe(16);
+    expect(bolt("flyer")).toBe(48);
+  });
+
+  it("lays a named field the same whatever the seed, and keeps none in a daily run", () => {
+    const a = bulwark.newGame(bulwark.normalize({ ...WILD, map: "valley" }), 1, 1) as BulwarkState;
+    const b = bulwark.newGame(bulwark.normalize({ ...WILD, map: "valley" }), 1, 999) as BulwarkState;
+    expect(a.road).toEqual(b.road);
+    expect(a.entries).toEqual(b.entries);
+    const c = bulwark.newGame(bulwark.normalize({ ...WILD, map: "caves" }), 1, 1) as BulwarkState;
+    expect(c.entries).toHaveLength(3);
+    expect(c.road).not.toEqual(a.road);
+    expect(bulwark.normalize({ ...WILD, map: "nowhere" }).map).toBeUndefined();
+    expect(bulwark.normalize({ ...WILD, map: "valley", day: "2026-12-06" }).map).toBeUndefined();
+    expect(Object.keys(BULWARK_MAPS)).toHaveLength(4);
+  });
+
+  it("a boss through the gate in Wild costs lives by the fight left in it (two at least)", () => {
+    const lose = (hp: number, rules: BulwarkRules) => {
+      const s = quiet(rules, 16);
+      s.lives = 20;
+      const b = walker(s, "boss", s.exit, 1000);
+      b.hp = hp;
+      run(s, 400, () => s.lives < 20);
+      return 20 - s.lives;
+    };
+    expect(lose(1000, WILD)).toBe(10);
+    expect(lose(500, WILD)).toBe(5);
+    expect(lose(50, WILD)).toBe(2);
+    expect(lose(50, SIEGE)).toBe(10);
+  });
+});
 
 describe("Tower of Ryan: powers", () => {
   it("a meteor lands where it was called, a moment later, on everything near, and then has to wait", () => {
@@ -337,6 +410,39 @@ describe("Tower of Ryan: Wild's stripes, wild bosses and contracts", () => {
     expect(s.contract.broken).toBe(true);
   });
 
+  it("a perfect streak pays more each wave held with nothing through, and ends when something gets through", () => {
+    const s = quiet(WILD, 14);
+    s.wave = 3;
+    // A wave seen off: the field cleared, and the next one called in.
+    const wave = () => {
+      for (let i = 0; i < 400 && !s.next; i++) {
+        s.creeps = [];
+        s.queue = [];
+        bulwark.step(s, []);
+      }
+      s.next!.at = s.tick + 1;
+      bulwark.step(s, []);
+    };
+    wave();
+    expect(s.streak).toBe(1);
+    wave();
+    expect(s.streak).toBe(2);
+    expect(bulwark.view(s).build!.streak).toBe(2);
+    // Something through: the streak is gone, and the next wave pays no streak.
+    s.streak = 4;
+    walker(s, "runner", s.exit, 5);
+    run(s, 200, () => s.events.some((e) => e.kind === "streak-lost"));
+    expect(s.streak).toBe(0);
+    wave();
+    expect(s.streak ?? 0).toBe(0);
+    // Not in Classic.
+    const c = quiet(CLASSIC, 14);
+    c.wave = 3;
+    c.next!.at = c.tick + 1;
+    bulwark.step(c, []);
+    expect(c.streak).toBeUndefined();
+  });
+
   it("splitlings don't inherit their splitter's gift", () => {
     const s = quiet(WILD, 12);
     const c = walker(s, "splitter", s.paths[0]![5]!, 1);
@@ -347,6 +453,33 @@ describe("Tower of Ryan: Wild's stripes, wild bosses and contracts", () => {
     const kids = s.creeps.filter((x) => x.kind === "splitling");
     expect(kids.length).toBe(2);
     expect(kids.every((k) => !k.elite && !k.shield)).toBe(true);
+  });
+});
+
+describe("Tower of Ryan: what the screens are told to picture", () => {
+  it("says what each sniper shot and meteor took off, and what the next wave brings by kind", () => {
+    const s = quiet(CLASSIC, 13);
+    s.wave = 6;
+    const p = s.paths[0]!;
+    bulwark.step(s, [cmd("build", ...at(beside(s, p[7]!)), "sniper")]);
+    const c = walker(s, "grunt", p[7]!, 1e6);
+    c.hold = 1e9;
+    const shots: number[] = [];
+    run(s, 400, () => (s.events.forEach((e) => e.kind === "snipe" && shots.push(e.hurt!)), shots.length >= 2));
+    expect(shots.length).toBeGreaterThanOrEqual(2);
+    expect(shots.every((n) => n > 0)).toBe(true);
+    expect(1e6 - c.hp).toBe(shots.reduce((a, b) => a + b, 0));
+    // Something big standing still where the meteor falls.
+    const still = walker(s, "grunt", p[4]!, 1e6);
+    still.pace = 0;
+    bulwark.step(s, [power("meteor", p[4]!)]);
+    let landed = 0;
+    run(s, BULWARK_METEOR_FALL + 3, () => (s.events.forEach((e) => e.kind === "meteor-hit" && (landed = e.hurt!)), landed > 0));
+    expect(landed).toBeGreaterThan(0);
+    const next = bulwark.view(s).build!.next!;
+    const sum = next.coming!.reduce((a, k) => a + k.count, 0);
+    expect(sum).toBe(s.next!.spawns.length);
+    expect(next.coming![0]!.tone).toBeTruthy();
   });
 });
 

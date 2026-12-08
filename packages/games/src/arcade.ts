@@ -94,6 +94,8 @@ export interface ArcadeEvent {
   tone?: string;
   /** How strong what made it is: a tower's level, 1 to 3. */
   level?: number;
+  /** How much it took off what it hit, where that is worth showing (Tower of Ryan's sniper shots and meteors). */
+  hurt?: number;
 }
 
 /**
@@ -131,13 +133,24 @@ export interface ArcadeBuild {
    * game, and why (shown, so players know it is there to be had elsewhere).
    */
   shop: { key: string; label: string; cost: number; hint: string; range: number; tone: string; road?: boolean; locked?: string }[];
+  /** Each seat's last build, if it can still be taken back for all it cost (`undo`); null where not. */
+  undo?: ({ col: number; row: number; label: string; back: number } | null)[];
   built: { id: number; col: number; row: number; key: string; label: string; level: number; maxLevel: number; /** What the next level costs, or null at the top. */ upgrade: number | null; sell: number; range: number; seat: number; /** What is left of it, 0 to 1000, when it has been hurt. */ health?: number; /** What it makes with the towers beside it, by name ("Shatter"). */ combo?: string; /** Stripes earned by what it has brought down, 0 to 3, and how many. */ rank?: number; kills?: number }[];
   /** Road laid since the game began (squares, as row × cols + col), for a game whose foes lay it (Tower of Ryan's Siege). */
   laid?: number[];
   /** Squares of road being laid now. */
   works?: number[];
   /** The wave to come: when it comes by itself, what sending it now pays, and what is in it. Null while one is still coming on. */
-  next: { wave: number; inTicks: number; bonus: number; preview: string; /** What comes with it, by name. */ weather?: { key: string; label: string; hint: string; tone: string } } | null;
+  next: {
+    wave: number;
+    inTicks: number;
+    bonus: number;
+    preview: string;
+    /** What comes with it, by name. */
+    weather?: { key: string; label: string; hint: string; tone: string };
+    /** What the wave brings, kind by kind in the order they first come (a named one, the nemesis, apart). */
+    coming?: { kind: string; count: number; tone: string; label?: string }[];
+  } | null;
   /** Each seat's own gold and lives, where every seat has its own (Rivals): `bank` and `lives` are then seat 0's. */
   banks?: number[];
   livesBy?: number[];
@@ -160,6 +173,8 @@ export interface ArcadeBuild {
    * each seat may use it again (0: ready); `aimed`, it is dropped on a cell, otherwise it is the whole field.
    */
   powers?: { key: string; label: string; hint: string; cost: number; tone: string; aimed: boolean; wait: number[] }[];
+  /** Waves held in a row with nothing through (Tower of Ryan's Wild), each paying more than the last. */
+  streak?: number;
   /** A bounty on this wave, paid if it holds (Tower of Ryan's Wild): broken once it can no longer be met. */
   contract?: { key: string; label: string; hint: string; reward: number; broken: boolean; /** Ticks left, for one against the clock. */ inTicks?: number };
 }
