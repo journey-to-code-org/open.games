@@ -794,15 +794,43 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
     }
     if (f.warp === 0) danger = Math.min(danger, d - f.r);
   }
+  // The shards: worth going for. The best one is the closest, with others round it, about to fade,
+  // and nothing waiting beside it; head for it (harder for a better pilot), and the rest pull a little.
+  let best: Shard | null = null;
+  let bestWorth = 0;
   for (const shard of s.shards) {
     if (shard.arena !== arena) continue;
     const dx = shard.x - p.x;
     const dy = shard.y - p.y;
     const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
     if (d < 1600) {
-      mx += (dx / d) * 0.4;
-      my += (dy / d) * 0.4;
+      mx += (dx / d) * 0.3;
+      my += (dy / d) * 0.3;
     }
+    let guarded = false;
+    for (const f of s.foes) if (f.arena === arena && f.warp === 0 && f.kind !== "well" && (f.x - shard.x) * (f.x - shard.x) + (f.y - shard.y) * (f.y - shard.y) < (f.r + 500) * (f.r + 500)) guarded = true;
+    if (guarded) continue;
+    let crowd = 1;
+    for (const o of s.shards) if (o !== shard && o.arena === arena && Math.abs(o.x - shard.x) < 600 && Math.abs(o.y - shard.y) < 600) crowd++;
+    // Long enough to get there before it fades?
+    if (d / SHAPESTORM_SPEED > shard.life + 20) continue;
+    const worth = (crowd * (shard.life < 120 ? 1.5 : 1)) / (d + 500);
+    if (worth > bestWorth) {
+      bestWorth = worth;
+      best = shard;
+    }
+  }
+  if (best) {
+    const dx = best.x - p.x;
+    const dy = best.y - p.y;
+    const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+    // Greedier the better the pilot, but not with a shape about to land on it.
+    const pull = (1 + 1.8 * skill) * (danger < 700 ? 0.4 : 1);
+    mx += (dx / d) * pull;
+    my += (dy / d) * pull;
+    // With a shard to fetch, the middle doesn't matter.
+    mx -= (W / 2 - p.x) * 0.002;
+    my -= (H / 2 - p.y) * 0.002;
   }
   // Not on top of a crewmate: spread out and cover more of the arena.
   for (const [other, o] of s.pilots.entries()) {

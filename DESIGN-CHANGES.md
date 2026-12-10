@@ -367,3 +367,7 @@ Asked for: "replicate geometry wars using some of the shit storm engine ... focu
 - **What you bring down overflows into everyone else's arena:** every dozen sends a pack of invaders (bigger as the levels go up) to every rival still flying, from the corner furthest from them. A well counts five, so taking one down is worth the risk.
 - **Last one flying wins,** and the game ends there: playing on alone after winning would only pad a score that isn't what's being played for. The order is by who lasted longest; the score breaks a tie. A bomb only clears your own arena.
 - One run of rules: the Overflow preset (three ships, two bombs, extras on). Any preset can be made Overflow with the toggle.
+
+### Shapestorm: computer pilots fetch the shards (0.1.55)
+
+Asked for: "improve the ai so that it moves to gather experience nodes more frequently". A computer pilot only picked up the shards that drifted into its pull, about three in four. Now it picks one to go for, anywhere in its arena: the nearest, with others round it, about to fade, and with no shape sitting beside it; it heads there harder the better the pilot, and eases off when a shape is about to land on it. Over twelve runs of Standard it now collects about seven in eight (87–88%, from 71–74%), its multiplier climbs faster, and it lasts as long as before (four to five minutes). Going any greedier cost the best pilots a third of their life.
