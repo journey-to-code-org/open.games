@@ -96,6 +96,7 @@ export * from "./minigolf.js";
 export * from "./bowling.js";
 export * from "./arcade.js";
 export * from "./skyfire.js";
+export * from "./shapestorm.js";
 export * from "./bulwark.js";
 export * from "./bulwark-wild.js";
 export * from "./chipstack.js";

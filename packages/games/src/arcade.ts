@@ -31,7 +31,7 @@ import type { PlayStyle } from "@journey-to-code/rules";
 import { clone, type BaseRules, type GameCategory, type RuleField } from "./table.js";
 
 /** The games that are played in real time against the game itself. */
-export type ArcadeGameId = "skyfire" | "bulwark" | "chipstack" | "pinkslips" | "mountainroad" | "airhockey" | "zubraquest" | "counter";
+export type ArcadeGameId = "skyfire" | "shapestorm" | "bulwark" | "chipstack" | "pinkslips" | "mountainroad" | "airhockey" | "zubraquest" | "counter";
 
 /** One thing on the field. Positions are in the field's own whole-number units, y down the screen. */
 export interface ArcadeThing {

@@ -341,3 +341,29 @@ Asked for (in the parlor): "undo the last placement: let the last tower or wall 
 - A new command, `undo`: the last thing this seat built comes back for everything put into it (upgrades too). It's added at the end of the commands, so every run recorded before plays back as it did; no recorded run gives it.
 - Only while it's free: no wave has started since it was built, it hasn't hit anything (a tower that has fired is the shop's to buy back at the sell price, as before), and it's whole. A wall, bait, a beacon or a gold mine changes a wave without hitting anything, so one of those comes back only with nothing on the field. Once only: there's nothing more to take back after.
 - The view says, for each seat, what it could take back now (`build.undo`), so the screen shows the button only when it would work. The help line names Z for it and F for playing faster (the parlor's keys).
+
+## Shapestorm (0.1.54)
+
+Asked for: "replicate geometry wars using some of the shit storm engine ... focus on making it somehow multiplayer friendly", named Shapestorm. This is the first step of four (solo arena, then co-op at live tables, then Overflow versus, then the neon look): the game itself, with one to four ships sharing one arena.
+
+- **Its own game, not a copy.** The genre (a twin-stick shooter in an arena) is open to anyone; the name, the shapes' names and the look are its own.
+- **Built like Shitstorm.** The same arcade contract, whole numbers throughout, aim turned into a direction by the physics core's exact `direction` (never `Math.sin`), so logs replay, scores are checked by the server, and runs can be raced and watched like every arcade game's.
+- **The input:** a move (`dx`, `dy`), an aim (an angle, or none) and a bomb. Aiming is firing, as in the genre: there's no fire button to hold, which suits two thumbs on a phone.
+- **Five shapes to start** (and the spinner a splitter breaks into): drifter, chaser, dodger, splitter, well. The well is the one that matters most for play with others later: it pulls ships, shapes and shards, so it's a shared problem.
+- **Shards and the multiplier** (rather than a multiplier by kill count): what you bring down leaves a shard you have to fly to. That's what will make co-op work later (whoever collects, and the team multiplier in step 2), and it keeps you moving.
+- **Losing a ship** halves the multiplier rather than resetting it, and clears only the shapes near where it went down, not the whole arena: with others in the same arena, a clear of everything would be a gift to them.
+- **Extras.** A fixed step (an extra ship every 75,000) handed out a ship nearly every minute, because the multiplier makes scores climb fast, so each extra is further off than the last: ships at 100,000, then two and a half times the last; bombs at 150,000, then three times the last.
+- **How hard.** A level every 30 seconds, and something coming from the first second: four to six shapes every two or three seconds at the start, more and sooner every level. Computer pilots, which see everything, last about four minutes on Standard and two or three on One life; people will last less.
+
+### Shapestorm step 2: flying together
+
+- **One multiplier for the crew.** Whoever picks up a shard raises it for everyone, and anyone losing a ship halves it for everyone: you're paid for staying together and covering each other, not for racing each other to the shards. It's a rule (`together`, on in every preset) so a group that would rather compete can turn it off.
+- **Rescues instead of sitting out.** A pilot out of ships leaves a wreck; a crewmate who stays beside it for two and a half seconds brings them back with one ship. Staying still beside a wreck in a swarm is the risk that makes it mean something. The game only ends when nobody is flying.
+- Computer crewmates go to a wreck when there's one.
+
+### Shapestorm step 3: Overflow
+
+- **An arena each, side by side,** rather than one shared arena: nobody has to share a camera, so it works at any number, on one screen or at a table of phones, and there's no getting in each other's way.
+- **What you bring down overflows into everyone else's arena:** every dozen sends a pack of invaders (bigger as the levels go up) to every rival still flying, from the corner furthest from them. A well counts five, so taking one down is worth the risk.
+- **Last one flying wins,** and the game ends there: playing on alone after winning would only pad a score that isn't what's being played for. The order is by who lasted longest; the score breaks a tie. A bomb only clears your own arena.
+- One run of rules: the Overflow preset (three ships, two bombs, extras on). Any preset can be made Overflow with the toggle.
