@@ -404,3 +404,11 @@ Asked for: "more ship types to choose from, and the ai to use bombs better and m
 
 Asked for: each person at a live table flying the ship they chose, and the daily run on one board. The host's rules decide a live table's ships, and a daily run's rules have to be the same for everyone to share a board. So a pilot can now also change ship with `ship` in their controls during the opening banner (`SHAPESTORM_SHIP_PICK_TICKS`, two seconds), its spare bomb going or coming with it, said as a `ship` event. The controls go through the same log as everything else, so a live table, a replay and a score check all fly the same ships. Decided: only at the start, so nobody swaps to a Comet when the shards come.
 
+### Shapestorm: three bosses (0.1.60)
+
+Asked for: more boss types. The bosses now come in turn: the Shell (as before), the Hydra and the Lance, then round again, each asking for something different.
+
+- **The Hydra** is always open but breaks into three, and each of those into two, every piece quicker than the last and chasing you, so the fight gets busier as it goes. Only the last piece down brings the shower of shards; the pieces leave a few each.
+- **The Lance** keeps to the middle and aims a beam at you for a second and a half (shown, harmless), then sweeps it round for three seconds, the other way each time: you have to read the warning and get round behind it.
+- **Tougher bosses all round**: 100 hit points for the first, 50 more each after (was 60 and 30). With the guns a player has by level 5, the first boss went down in five or six seconds; now bots take 7 to 16 seconds. Computer pilots see the beam coming (it's in their look-ahead, where it will be as it turns) and hardly lose a ship to it; a ship that sits still is taken every time.
+

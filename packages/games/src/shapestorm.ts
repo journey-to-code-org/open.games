@@ -53,6 +53,20 @@ export const SHAPESTORM_POWERS = ["rapid", "spread", "bounce", "shield"] as cons
 export type ShapestormPower = (typeof SHAPESTORM_POWERS)[number];
 /** A boss comes every this many levels. */
 export const SHAPESTORM_BOSS_EVERY = 5;
+/**
+ * The bosses, in the order they come (then round again): the Shell, which can only be hurt open;
+ * the Hydra, always open but breaking into three, each of those into two; and the Lance, which
+ * aims a beam and sweeps it round the arena.
+ */
+export const SHAPESTORM_BOSSES = ["shell", "hydra", "lance"] as const;
+export type ShapestormBoss = (typeof SHAPESTORM_BOSSES)[number];
+/** The Lance's beam: how far it reaches from the boss, and its turn: aimed (harmless), sweeping, resting, in ticks. */
+export const SHAPESTORM_BEAM_REACH = 5200;
+const LANCE_AIM = 90;
+const LANCE_SWEEP = 180;
+const LANCE_REST = 70;
+const LANCE_TURN = 70;
+const BEAM_WIDE = 70;
 export type ShapestormShape = (typeof SHAPESTORM_SHAPES)[number];
 /** How far a well pulls. */
 export const SHAPESTORM_WELL_REACH = 2400;
@@ -242,8 +256,11 @@ interface Foe {
   a: number;
   /** A snake's tail: each piece's place, x then y, nearest the head first. */
   tail?: number[];
-  /** A layer's ticks to its next mine. */
+  /** A layer's ticks to its next mine; the Lance's sweep, one way (1) or the other (-1). */
   next?: number;
+  /** Which boss it is, and (the Hydra) how many times it has broken. */
+  boss?: ShapestormBoss;
+  gen?: number;
 }
 
 interface PowerUp {
@@ -530,10 +547,33 @@ function kill(s: ShapestormState, f: Foe, seat: number | null) {
     p.score += gained;
     p.kills++;
   }
-  say(s, f.kind === "boss" ? "boss-down" : f.kind === "well" ? "big-boom" : "boom", f.x, f.y, { tone: FOES[f.kind].tone, ...(p && seat !== null ? { seat, amount: gained, text: `+${points(gained)}` } : {}) }, f.arena);
-  // A mine leaves nothing (a layer would be a shard farm otherwise); a well ten, a boss a shower.
-  if (p && f.kind !== "mine") dropShards(s, f.x, f.y, f.kind === "boss" ? 30 : f.kind === "well" ? 10 : 1, f.arena);
-  if (f.kind === "boss") {
+  // A Hydra breaks: into three, then each of those into two, until the last piece is down.
+  const breaks = f.kind === "boss" && f.boss === "hydra" && (f.gen ?? 0) < 2;
+  if (breaks) {
+    const gen = (f.gen ?? 0) + 1;
+    const pieces = gen === 1 ? 3 : 2;
+    for (let i = 0; i < pieces; i++) {
+      const [dx, dy] = direction((i * Math.floor(36000 / pieces) + (s.tick % 36000) * 7) % 36000);
+      const before = s.foes.length;
+      add(s, "boss", f.x + rnd(dx * f.r * 0.6), f.y + rnd(dy * f.r * 0.6), f.arena);
+      if (s.foes.length === before) continue;
+      const piece = s.foes[s.foes.length - 1]!;
+      piece.boss = "hydra";
+      piece.gen = gen;
+      piece.r = gen === 1 ? 430 : 260;
+      piece.hp = piece.max = Math.max(4, Math.ceil(f.max * (gen === 1 ? 0.45 : 0.5)));
+      piece.worth = Math.floor(f.worth / 4);
+      piece.warp = 20;
+      piece.vx = rnd(dx * 30);
+      piece.vy = rnd(dy * 30);
+    }
+  }
+  const last = f.kind === "boss" && !breaks && !s.foes.some((o) => o !== f && o.kind === "boss" && o.hp > 0 && o.arena === f.arena);
+  const kind = f.kind === "boss" ? (last ? "boss-down" : "boss-split") : f.kind === "well" ? "big-boom" : "boom";
+  say(s, kind, f.x, f.y, { tone: FOES[f.kind].tone, ...(p && seat !== null ? { seat, amount: gained, text: `+${points(gained)}` } : {}) }, f.arena);
+  // A mine leaves nothing (a layer would be a shard farm otherwise); a well ten, a boss a shower (a Hydra's pieces, a few each).
+  if (p && f.kind !== "mine") dropShards(s, f.x, f.y, f.kind === "boss" ? (last ? 30 : 5) : f.kind === "well" ? 10 : 1, f.arena);
+  if (last) {
     // What it called in goes with it.
     for (const o of s.foes) if (o.arena === f.arena && (o.kind === "bolt" || o.kind === "mine") && o.hp > 0) o.hp = 0;
     s.spawnCool[f.arena] = 90;
@@ -572,6 +612,23 @@ function kill(s: ShapestormState, f: Foe, seat: number | null) {
  * exact directions (never `Math.atan2`, whose last digit isn't the same everywhere): the best of
  * every ten degrees, then of every degree either side of it.
  */
+/** A Shell boss with its shell shut: shots stop at it. */
+const closedShell = (f: Foe) => f.kind === "boss" && (f.boss ?? "shell") === "shell" && f.t % (BOSS_CLOSED + BOSS_OPEN) < BOSS_CLOSED;
+
+/** Where the Lance's beam is in its turn: "aim" (shown, harmless), "sweep" (deadly) or "rest". */
+function lancePhase(f: Foe): "aim" | "sweep" | "rest" {
+  const at = f.t % (LANCE_AIM + LANCE_SWEEP + LANCE_REST);
+  return at < LANCE_AIM ? "aim" : at < LANCE_AIM + LANCE_SWEEP ? "sweep" : "rest";
+}
+
+/** How far a point is from the Lance's beam (Infinity behind the boss or past its reach). */
+function offLance(f: Foe, x: number, y: number): number {
+  const [dx, dy] = direction(f.a);
+  const along = (x - f.x) * dx + (y - f.y) * dy;
+  if (along < f.r * 0.5 || along > SHAPESTORM_BEAM_REACH) return Infinity;
+  return Math.abs((x - f.x) * -dy + (y - f.y) * dx);
+}
+
 function bearing(x: number, y: number, tx: number, ty: number): number {
   const dx = tx - x;
   const dy = ty - y;
@@ -713,6 +770,61 @@ function moveFoe(s: ShapestormState, f: Foe) {
       break;
     }
     case "boss": {
+      if (f.boss === "hydra") {
+        // Heads for the nearest ship, quicker the more it has broken; the whole one fires a fan at it, the halves a shot.
+        if (!target) break;
+        const gen = f.gen ?? 0;
+        const [vx, vy] = toward(f.x, f.y, target.x, target.y, speed(s, [7, 13, 21][gen]!, 1, [10, 18, 28][gen]!));
+        f.vx = vx;
+        f.vy = vy;
+        const every = gen === 0 ? 90 : 140;
+        if (gen < 2 && f.t % every === every - 1) {
+          const aim = bearing(f.x, f.y, target.x, target.y);
+          for (const off of gen === 0 ? [-1600, -800, 0, 800, 1600] : [0]) {
+            const [bx, by] = direction((aim + off + 36000) % 36000);
+            add(s, "bolt", f.x + rnd(bx * (f.r + 80)), f.y + rnd(by * (f.r + 80)), f.arena);
+            const bolt = s.foes[s.foes.length - 1];
+            if (bolt?.kind === "bolt") {
+              const pace = speed(s, 28, 1, 36);
+              bolt.vx = rnd(bx * pace);
+              bolt.vy = rnd(by * pace);
+            }
+          }
+          say(s, "volley", f.x, f.y, {}, f.arena);
+        }
+        break;
+      }
+      if (f.boss === "lance") {
+        // Keeps to the middle. Aims its beam at the nearest ship (shown, harmless), sweeps it round,
+        // the other way each time, then rests, with a ring of bolts and chasers called in.
+        const [vx, vy] = toward(f.x, f.y, W / 2, H / 2, speed(s, 6, 0, 6));
+        f.vx = vx;
+        f.vy = vy;
+        const at = f.t % (LANCE_AIM + LANCE_SWEEP + LANCE_REST);
+        if (at === 0) {
+          if (target) f.a = bearing(f.x, f.y, target.x, target.y);
+          f.next = -(f.next ?? 1);
+          say(s, "beam-aim", f.x, f.y, {}, f.arena);
+        } else if (at === LANCE_AIM) say(s, "beam", f.x, f.y, {}, f.arena);
+        else if (at > LANCE_AIM && at < LANCE_AIM + LANCE_SWEEP) f.a = (f.a + (f.next ?? 1) * rnd((LANCE_TURN * Math.min(130, s.rules.pace)) / 100) + 36000) % 36000;
+        else if (at === LANCE_AIM + LANCE_SWEEP) {
+          for (let i = 0; i < 8; i++) {
+            const [bx, by] = direction((i * 4500 + f.t * 11) % 36000);
+            add(s, "bolt", f.x + rnd(bx * (f.r + 80)), f.y + rnd(by * (f.r + 80)), f.arena);
+            const bolt = s.foes[s.foes.length - 1];
+            if (bolt?.kind === "bolt") {
+              bolt.vx = rnd(bx * 24);
+              bolt.vy = rnd(by * 24);
+            }
+          }
+          for (let i = 0; i < 2 + Math.min(4, rank(s) / SHAPESTORM_BOSS_EVERY); i++) {
+            const [dx, dy] = direction(Math.floor(rand() * 36000));
+            add(s, "chaser", f.x + rnd(dx * 2200), f.y + rnd(dy * 2200), f.arena);
+          }
+          say(s, "volley", f.x, f.y, {}, f.arena);
+        }
+        break;
+      }
       // Circles the middle of the arena slowly; its shell closed, then open; a ring of bolts now and
       // then, and drifters called in.
       const round = (f.t * 30) % 36000;
@@ -860,9 +972,19 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
         if (!crew) continue;
         add(s, "boss", W / 2, 900, arena);
         const boss = s.foes[s.foes.length - 1]!;
-        boss.hp = boss.max = rnd((60 + 30 * (level / SHAPESTORM_BOSS_EVERY - 1)) * (1 + 0.5 * (crew - 1)));
-        s.banner = { text: "Boss!", until: s.tick + RATE * 2 };
-        say(s, "boss", W / 2, 900, {}, arena);
+        const style = SHAPESTORM_BOSSES[(level / SHAPESTORM_BOSS_EVERY - 1) % SHAPESTORM_BOSSES.length]!;
+        boss.boss = style;
+        // The Hydra's pieces add up (it's always open), and the Lance is always open too: their own hit points.
+        const hp = (100 + 50 * (level / SHAPESTORM_BOSS_EVERY - 1)) * (1 + 0.5 * (crew - 1));
+        boss.hp = boss.max = rnd(style === "hydra" ? hp * 0.6 : style === "lance" ? hp * 1.6 : hp);
+        if (style === "hydra") boss.gen = 0;
+        if (style === "lance") {
+          boss.next = 1;
+          // Its beam's turn counted from when it's arrived.
+          boss.t = -boss.warp;
+        }
+        s.banner = { text: style === "hydra" ? "Boss: the Hydra!" : style === "lance" ? "Boss: the Lance!" : "Boss!", until: s.tick + RATE * 2 };
+        say(s, "boss", W / 2, 900, { text: style }, arena);
       }
   }
   if (s.banner && s.tick > s.banner.until) s.banner = null;
@@ -969,7 +1091,7 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
       if (!touching(shot.x, shot.y, 40, f.x, f.y, f.r)) continue;
       shot.life = 0;
       // A guard's shield stops a shot from the front; a boss's closed shell, any.
-      const shielded = (f.kind === "guard" && Math.abs(((bearing(f.x, f.y, shot.x - shot.vx * 3, shot.y - shot.vy * 3) - f.a + 54000) % 36000) - 18000) <= GUARD_SHIELD) || (f.kind === "boss" && f.t % (BOSS_CLOSED + BOSS_OPEN) < BOSS_CLOSED);
+      const shielded = (f.kind === "guard" && Math.abs(((bearing(f.x, f.y, shot.x - shot.vx * 3, shot.y - shot.vy * 3) - f.a + 54000) % 36000) - 18000) <= GUARD_SHIELD) || (f.kind === "boss" && closedShell(f));
       if (shielded) {
         say(s, "clang", shot.x, shot.y, { tone: FOES[f.kind].tone }, f.arena);
         break;
@@ -1002,6 +1124,9 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
       for (const f of s.foes)
         if (f.kind === "gate" && f.hp > 0 && f.warp === 0 && f.arena === arena && offBeam(f, p.x, p.y) < GATE_BEAM) blowGate(s, f, seat);
     if (p.ghost > 0) return;
+    const hull0 = SHIP_R - 40 + shipOf(s, seat).hull;
+    const lanced = s.foes.some((f) => f.boss === "lance" && f.hp > 0 && f.warp === 0 && f.arena === arena && lancePhase(f) === "sweep" && offLance(f, p.x, p.y) < BEAM_WIDE + hull0);
+    if (lanced) return loseShip(s, seat);
     const onPost = s.foes.some((f) => {
       if (f.kind !== "gate" || f.hp <= 0 || f.warp > 0 || f.arena !== arena) return false;
       const [ax, ay, bx, by] = posts(f);
@@ -1133,11 +1258,15 @@ function view(s: ShapestormState): ArcadeView {
       tone: FOES[f.kind].tone,
       angle: f.kind === "spinner" || f.kind === "drifter" || f.kind === "guard" || f.kind === "snake" || f.kind === "layer" || f.kind === "gate" ? f.a : (f.kind === "invader" || f.kind === "bolt") && (f.vx || f.vy) ? headingOf(f.vx, f.vy) : (f.t * 150) % 36000,
       // A boss's shell, open or closed; its health.
-      ...(f.kind === "boss" ? { mark: f.t % (BOSS_CLOSED + BOSS_OPEN) < BOSS_CLOSED ? "closed" : "open", health: Math.max(0, rnd((f.hp * 1000) / Math.max(1, f.max))) } : {}),
+      ...(f.kind === "boss" ? { mark: f.boss === "hydra" ? "hydra" : f.boss === "lance" ? "lance" : closedShell(f) ? "closed" : "open", health: Math.max(0, rnd((f.hp * 1000) / Math.max(1, f.max))), ...(f.gen ? { level: f.gen } : {}) } : {}),
       ...(f.warp > 0 ? { ghost: true } : {}),
       ...(f.kind === "gate" ? { range: SHAPESTORM_GATE_HALF } : {}),
       ...(f.kind === "well" ? { range: SHAPESTORM_WELL_REACH, health: Math.max(0, rnd((f.hp * 1000) / Math.max(1, f.max))) } : {}),
     });
+  // The Lance's beam: aimed (a warning), sweeping (deadly), or nothing while it rests.
+  for (const f of s.foes)
+    if (f.boss === "lance" && f.warp === 0 && lancePhase(f) !== "rest")
+      things.push({ id: 2_000_000 + f.id, kind: "beam", x: f.x + arenaX(f.arena), y: f.y, r: BEAM_WIDE, range: SHAPESTORM_BEAM_REACH, angle: f.a, tone: "red", mark: lancePhase(f) === "sweep" ? "fire" : "aim" });
   // A snake's tail, piece by piece, its own things after the head.
   for (const f of s.foes) if (f.tail) for (let i = 0; i < f.tail.length; i += 2) things.push({ id: 1_000_000 + f.id * 32 + i / 2, kind: "foe:snake-tail", x: f.tail[i]! + arenaX(f.arena), y: f.tail[i + 1]!, r: rnd(110 - i * 3), tone: FOES.snake.tone, ...(f.warp > 0 ? { ghost: true } : {}) });
   for (const pw of s.powers) things.push({ id: pw.id, kind: "power", x: pw.x + arenaX(pw.arena), y: pw.y, r: 200, mark: pw.kind, tone: pw.kind === "shield" ? "white" : pw.kind === "rapid" ? "red" : pw.kind === "spread" ? "green" : "blue", ...(pw.life < 120 ? { ghost: true } : {}) });
@@ -1203,7 +1332,7 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
     const dy = p.y - f.y;
     const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
     // Bolts can't be shot; a closed boss only soaks shots up (aimed at only when there's nothing else).
-    const shootable = f.kind !== "bolt" && !(f.kind === "boss" && f.t % (BOSS_CLOSED + BOSS_OPEN) < BOSS_CLOSED);
+    const shootable = f.kind !== "bolt" && !closedShell(f);
     if (f.warp === 0 && shootable && d < targetD) {
       targetD = d;
       target = f;
@@ -1232,6 +1361,8 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
       my += (dy / d) * push;
     }
     if (f.warp === 0) danger = Math.min(danger, d - f.r);
+    // The Lance's beam is as close as it is.
+    if (f.boss === "lance" && f.warp === 0 && lancePhase(f) !== "rest") danger = Math.min(danger, offLance(f, p.x, p.y) - BEAM_WIDE);
   }
   // The shards: worth going for. The best one is the closest, with others round it, about to fade,
   // and nothing waiting beside it; head for it (harder for a better pilot), and the rest pull a little.
@@ -1385,6 +1516,12 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
               if (clear < 200) risk += (200 - clear) * (200 - clear) * (30 / h);
             }
             continue;
+          }
+          // The Lance's beam, where it will be: aimed (about to sweep from there) or sweeping round.
+          if (f.boss === "lance" && lancePhase(f) !== "rest") {
+            const turn = lancePhase(f) === "sweep" ? (f.next ?? 1) * LANCE_TURN * h : 0;
+            const off = offLance({ ...f, a: (f.a + turn + 360000) % 36000 }, sx, sy);
+            if (off < 450) risk += (450 - off) * (450 - off) * (30 / h) * 1.5;
           }
           const fx = f.x + f.vx * h;
           const fy = f.y + f.vy * h;

@@ -15,7 +15,7 @@ function quiet(seats = 1): ShapestormState {
   for (const p of s.pilots) p.ghost = 0;
   return s;
 }
-function shape(s: ShapestormState, kind: "drifter" | "chaser" | "dodger" | "splitter" | "spinner" | "well" | "guard" | "boss", x: number, y: number) {
+function shape(s: ShapestormState, kind: "drifter" | "chaser" | "dodger" | "splitter" | "spinner" | "well" | "guard" | "boss", x: number, y: number): ShapestormState["foes"][number] {
   const hp = kind === "splitter" || kind === "guard" ? 2 : kind === "well" ? 14 : kind === "boss" ? 50 : 1;
   const r = { drifter: 170, chaser: 180, dodger: 190, splitter: 230, spinner: 110, well: 300, guard: 230, boss: 700 }[kind];
   s.foes.push({ id: s.nextId++, kind, arena: 0, x, y, vx: 0, vy: 0, r, hp, max: hp, worth: kind === "well" ? 1000 : 50, t: 0, warp: 0, a: 0 });
@@ -436,5 +436,66 @@ describe("Shapestorm", () => {
     while (s.tick <= SHAPESTORM_SHIP_PICK_TICKS) shapestorm.step(s, [still, still]);
     shapestorm.step(s, [{ ...still, ship: "comet" }, still]);
     expect(s.pilots[0]!.ship).toBe("dart");
+  });
+
+  it("brings the Shell, the Hydra and the Lance in turn, every fifth level", () => {
+    const met: string[] = [];
+    for (const level of [5, 10, 15, 20]) {
+      const s = quiet();
+      s.tick = (level - 1) * SHAPESTORM_LEVEL_SECONDS * 60 - 1;
+      s.level = level - 1;
+      shapestorm.step(s, [still]);
+      met.push(s.foes.find((f) => f.kind === "boss")?.boss ?? "none");
+    }
+    expect(met).toEqual(["shell", "hydra", "lance", "shell"]);
+  });
+
+  it("breaks the Hydra into three, each of those into two, and it's down with the last piece", () => {
+    const s = quiet();
+    const hydra = shape(s, "boss", 3000, 1200);
+    hydra.boss = "hydra";
+    hydra.gen = 0;
+    hydra.hp = 1;
+    // Shoot whatever piece of it is left, straight from where it is (each piece waits a moment first).
+    let pieces = 0;
+    for (let round = 0; round < 12; round++) {
+      const piece = s.foes.find((f) => f.kind === "boss" && f.hp > 0);
+      if (!piece) break;
+      piece.hp = 1;
+      piece.warp = 0;
+      s.shots.push({ id: s.nextId++, seat: 0, arena: 0, x: piece.x, y: piece.y, vx: 0, vy: 0, life: 2 });
+      shapestorm.step(s, [still]);
+      pieces++;
+      if (round === 0) expect(s.foes.filter((f) => f.kind === "boss" && f.gen === 1)).toHaveLength(3);
+      if (kinds(s).includes("boss-down")) break;
+      expect(kinds(s)).toContain("boss-split");
+    }
+    expect(pieces).toBe(1 + 3 + 6);
+    expect(s.foes.some((f) => f.kind === "boss")).toBe(false);
+  });
+
+  it("aims the Lance's beam harmlessly, then sweeps it, and the sweep takes a ship", () => {
+    const s = quiet();
+    const lance = shape(s, "boss", 3000, 1500);
+    lance.boss = "lance";
+    lance.next = 1;
+    lance.hp = lance.max = 999;
+    lance.t = -1;
+    const p = s.pilots[0]!;
+    p.x = 3000;
+    p.y = 4000;
+    // Aimed at the ship: shown, and harmless while aimed.
+    shapestorm.step(s, [still]);
+    const beam = shapestorm.view(s).things.find((t) => t.kind === "beam");
+    expect(beam?.mark).toBe("aim");
+    for (let i = 0; i < 80; i++) shapestorm.step(s, [still]);
+    expect(p.lives).toBe(STANDARD.lives);
+    // Then it fires: anyone still on the line goes.
+    let down = false;
+    for (let i = 0; i < 30 && !down; i++) {
+      shapestorm.step(s, [still]);
+      down = kinds(s).includes("down");
+    }
+    expect(down).toBe(true);
   });
 });
