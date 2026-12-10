@@ -371,3 +371,15 @@ Asked for: "replicate geometry wars using some of the shit storm engine ... focu
 ### Shapestorm: computer pilots fetch the shards (0.1.55)
 
 Asked for: "improve the ai so that it moves to gather experience nodes more frequently". A computer pilot only picked up the shards that drifted into its pull, about three in four. Now it picks one to go for, anywhere in its arena: the nearest, with others round it, about to fade, and with no shape sitting beside it; it heads there harder the better the pilot, and eases off when a shape is about to land on it. Over twelve runs of Standard it now collects about seven in eight (87–88%, from 71–74%), its multiplier climbs faster, and it lasts as long as before (four to five minutes). Going any greedier cost the best pilots a third of their life.
+
+### Shapestorm: more to play (0.1.56)
+
+The next phase of the list: more shapes, bosses, and power-ups. Each is meant to change how you move, not just how much there is to shoot.
+
+- **Snake** (from level 3): only its head can be hurt, and its tail soaks shots up, so you have to get its head in your sights while keeping clear of the rest. It turns towards you a little at a time and weaves.
+- **Layer** (from level 4): leaves mines across the arena as it drifts, so the ground you have to fly over shrinks. Mines leave no shard, or a layer would be a shard farm.
+- **Guard** (from level 5): its shield stops shots from the front and it turns slowly to face you: you have to fly round it.
+- **Bosses every fifth level:** the arena to itself (what it calls in aside); a shell closed four seconds and open three; rings of bolts; tougher each time and for a crew (half again for each pilot in its arena). A bomb only knocks it. A shower of thirty shards when it goes. They give a run peaks instead of a steady climb.
+- **Power-ups,** rare (every 22–40 seconds) and short (ten seconds): rapid fire, wide spread, bouncing shots, and a shield that shapes break against for their points. In Overflow everyone gets the same chance at once.
+- **Turning is exact:** a snake's and a guard's turning needs which way the ship is; that's worked out from the physics core's exact directions (the best of every ten degrees, then every degree), not `Math.atan2`, so the game still plays the same everywhere.
+- Computer pilots aim at what can be hurt (not bolts, and a closed boss only when there's nothing else), keep clear of tails, and detour for power-ups. They still last about four minutes on Standard, now usually beating the first boss.
