@@ -64,9 +64,24 @@ const H = SHAPESTORM_FIELD.height;
 const RATE = 60;
 const TONES = ["blue", "red", "green", "gold"];
 const SHIP_R = 150;
-const SHOT_SPEED = 120;
-const SHOT_LIFE = 60;
-const FIRE_EVERY = 5;
+
+/**
+ * The ships to choose from. Each flies and fires its own way: how far it moves a tick at full
+ * stick, a shot every so many ticks, how fast and far its shots go and how hard they hit, how much
+ * bigger or smaller it is to hit than the Arrow, how far it draws shards in, and bombs to start with
+ * on top of the rules'.
+ */
+export const SHAPESTORM_SHIPS = {
+  arrow: { name: "Arrow", blurb: "All-rounder: steady guns, steady speed.", speed: 50, fire: 5, shot: 120, life: 60, power: 1, hull: 0, magnet: 900, bombs: 0 },
+  dart: { name: "Dart", blurb: "Quick and small, with long, quick shots, a little slower to fire.", speed: 62, fire: 6, shot: 150, life: 55, power: 1, hull: -25, magnet: 900, bombs: 0 },
+  hammer: { name: "Hammer", blurb: "Slower and bigger, but every shot hits twice as hard, and a bomb to spare.", speed: 45, fire: 6, shot: 110, life: 60, power: 2, hull: 15, magnet: 900, bombs: 1 },
+  comet: { name: "Comet", blurb: "Draws shards in from much further, with short-range guns.", speed: 50, fire: 5, shot: 120, life: 30, power: 1, hull: 0, magnet: 1500, bombs: 0 },
+} as const;
+export type ShapestormShip = keyof typeof SHAPESTORM_SHIPS;
+export const SHAPESTORM_SHIP_IDS = Object.keys(SHAPESTORM_SHIPS) as ShapestormShip[];
+const isShip = (id: unknown): id is ShapestormShip => typeof id === "string" && id in SHAPESTORM_SHIPS;
+/** A pilot's ship, by seat. */
+const shipOf = (s: ShapestormState, seat: number) => SHAPESTORM_SHIPS[s.rules.ships?.[seat] ?? "arrow"];
 const WARP_TICKS = 50;
 const DOWN_TICKS = 90;
 const GHOST_TICKS = 150;
@@ -122,6 +137,8 @@ export interface ShapestormRules extends BaseRules {
   pacifism: boolean;
   /** The daily run: the day ("2026-12-10") whose shapes everybody gets, whatever the seed. */
   day?: string;
+  /** Each seat's ship (`SHAPESTORM_SHIPS`), in seat order; an Arrow for any not given. */
+  ships?: ShapestormShip[];
 }
 
 export const SHAPESTORM_PRESETS: ShapestormRules[] = [
@@ -175,6 +192,9 @@ interface Pilot {
   outAt: number;
   /** A power-up working now, and the tick it runs out. */
   boost: { kind: ShapestormPower; until: number } | null;
+  /** How far it moved last tick (for a computer pilot's steering, which turns rather than snaps). */
+  vx: number;
+  vy: number;
 }
 
 interface Shot {
@@ -183,6 +203,8 @@ interface Shot {
   arena: number;
   /** Bounces off a wall once (the bounce power-up). */
   bounce?: boolean;
+  /** How much a hit takes off, if more than one (the Hammer's). */
+  power?: number;
   x: number;
   y: number;
   vx: number;
@@ -852,28 +874,36 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
       return;
     }
     const arena = arenaOf(s, seat);
-    p.x = clamp(p.x + input.dx, SHIP_R, W - SHIP_R);
-    p.y = clamp(p.y + input.dy, SHIP_R, H - SHIP_R);
+    const ship = shipOf(s, seat);
+    // Full stick is the ship's own speed.
+    const mx = ship.speed === SHAPESTORM_SPEED ? input.dx : rnd((input.dx * ship.speed) / SHAPESTORM_SPEED);
+    const my = ship.speed === SHAPESTORM_SPEED ? input.dy : rnd((input.dy * ship.speed) / SHAPESTORM_SPEED);
+    const was = [p.x, p.y];
+    p.x = clamp(p.x + mx, SHIP_R, W - SHIP_R);
+    p.y = clamp(p.y + my, SHIP_R, H - SHIP_R);
+    p.vx = p.x - was[0]!;
+    p.vy = p.y - was[1]!;
     if (input.aim >= 0 && !s.rules.pacifism) p.facing = input.aim;
     // No guns: the ship points the way it flies.
     else if (s.rules.pacifism && (input.dx || input.dy)) p.facing = bearing(0, 0, input.dx, input.dy);
     if (p.cool > 0) p.cool--;
     if (input.aim >= 0 && p.cool === 0 && !s.rules.pacifism) {
       const boost = p.boost && p.boost.until > s.tick ? p.boost.kind : null;
-      p.cool = boost === "rapid" ? 2 : FIRE_EVERY;
+      p.cool = boost === "rapid" ? Math.max(2, ship.fire - 3) : ship.fire;
       // More guns with the score: two side by side at 15,000, a spread of three at 60,000; and the spread power-up adds two wide.
       const guns = p.score >= 60_000 ? 3 : p.score >= 15_000 ? 2 : 1;
       const angles = [...(guns === 3 ? [input.aim - 500, input.aim, input.aim + 500] : [input.aim]), ...(boost === "spread" ? [input.aim - 1400, input.aim + 1400] : [])];
       for (const angle of angles) {
         const [dx, dy] = direction(((angle % 36000) + 36000) % 36000);
-        const vx = rnd(dx * SHOT_SPEED);
-        const vy = rnd(dy * SHOT_SPEED);
+        const vx = rnd(dx * ship.shot);
+        const vy = rnd(dy * ship.shot);
+        const extra = { ...(boost === "bounce" ? { bounce: true } : {}), ...(ship.power > 1 ? { power: ship.power } : {}) };
         if (guns === 2) {
           const ox = rnd(-dy * 70);
           const oy = rnd(dx * 70);
-          s.shots.push({ id: s.nextId++, seat, arena, x: p.x + ox, y: p.y + oy, vx, vy, life: SHOT_LIFE, ...(boost === "bounce" ? { bounce: true } : {}) });
-          s.shots.push({ id: s.nextId++, seat, arena, x: p.x - ox, y: p.y - oy, vx, vy, life: SHOT_LIFE, ...(boost === "bounce" ? { bounce: true } : {}) });
-        } else s.shots.push({ id: s.nextId++, seat, arena, x: p.x, y: p.y, vx, vy, life: SHOT_LIFE, ...(boost === "bounce" ? { bounce: true } : {}) });
+          s.shots.push({ id: s.nextId++, seat, arena, x: p.x + ox, y: p.y + oy, vx, vy, life: ship.life, ...extra });
+          s.shots.push({ id: s.nextId++, seat, arena, x: p.x - ox, y: p.y - oy, vx, vy, life: ship.life, ...extra });
+        } else s.shots.push({ id: s.nextId++, seat, arena, x: p.x, y: p.y, vx, vy, life: ship.life, ...extra });
       }
       say(s, "shoot", p.x, p.y, { seat }, arena);
     }
@@ -929,7 +959,7 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
         say(s, "clang", shot.x, shot.y, { tone: FOES[f.kind].tone }, f.arena);
         break;
       }
-      f.hp--;
+      f.hp -= shot.power ?? 1;
       if (f.hp <= 0) kill(s, f, shot.seat);
       else say(s, "hit", f.x, f.y, { tone: FOES[f.kind].tone }, f.arena);
       break;
@@ -960,9 +990,11 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
     const onPost = s.foes.some((f) => {
       if (f.kind !== "gate" || f.hp <= 0 || f.warp > 0 || f.arena !== arena) return false;
       const [ax, ay, bx, by] = posts(f);
-      return touching(p.x, p.y, SHIP_R - 40, ax, ay, GATE_POST) || touching(p.x, p.y, SHIP_R - 40, bx, by, GATE_POST);
+      const hull = SHIP_R - 40 + shipOf(s, seat).hull;
+      return touching(p.x, p.y, hull, ax, ay, GATE_POST) || touching(p.x, p.y, hull, bx, by, GATE_POST);
     });
-    const hit = onPost || s.foes.some((f) => f.hp > 0 && f.warp === 0 && f.arena === arena && f.kind !== "gate" && (touching(p.x, p.y, SHIP_R - 40, f.x, f.y, rnd(f.r * 0.8)) || (!!f.tail && f.tail.some((_, i) => i % 2 === 0 && touching(p.x, p.y, SHIP_R - 40, f.tail![i]!, f.tail![i + 1]!, 100)))));
+    const hull = SHIP_R - 40 + shipOf(s, seat).hull;
+    const hit = onPost || s.foes.some((f) => f.hp > 0 && f.warp === 0 && f.arena === arena && f.kind !== "gate" && (touching(p.x, p.y, hull, f.x, f.y, rnd(f.r * 0.8)) || (!!f.tail && f.tail.some((_, i) => i % 2 === 0 && touching(p.x, p.y, hull, f.tail![i]!, f.tail![i + 1]!, 100)))));
     if (hit) loseShip(s, seat);
   });
   s.foes = s.foes.filter((f) => f.hp > 0);
@@ -978,11 +1010,12 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
     s.pilots.forEach((p, seat) => {
       if (!flying(p) || arenaOf(s, seat) !== shard.arena) return;
       const d = Math.sqrt((p.x - shard.x) * (p.x - shard.x) + (p.y - shard.y) * (p.y - shard.y));
-      if (d < SHARD_MAGNET && (!near || d < near.d)) near = { p, seat, d };
+      // How far a ship draws a shard counts, not just how near it is: the nearest that reaches it gets it.
+      if (d < shipOf(s, seat).magnet && (!near || d < near.d)) near = { p, seat, d };
     });
     const got = near as { p: Pilot; seat: number; d: number } | null;
     if (!got) continue;
-    if (got.d < SHARD_PICKUP) {
+    if (got.d < SHARD_PICKUP + (shipOf(s, got.seat).magnet > SHARD_MAGNET ? 120 : 0)) {
       shard.life = 0;
       got.p.shards++;
       if (together(s)) {
@@ -1093,13 +1126,14 @@ function view(s: ShapestormState): ArcadeView {
   // A snake's tail, piece by piece, its own things after the head.
   for (const f of s.foes) if (f.tail) for (let i = 0; i < f.tail.length; i += 2) things.push({ id: 1_000_000 + f.id * 32 + i / 2, kind: "foe:snake-tail", x: f.tail[i]! + arenaX(f.arena), y: f.tail[i + 1]!, r: rnd(110 - i * 3), tone: FOES.snake.tone, ...(f.warp > 0 ? { ghost: true } : {}) });
   for (const pw of s.powers) things.push({ id: pw.id, kind: "power", x: pw.x + arenaX(pw.arena), y: pw.y, r: 200, mark: pw.kind, tone: pw.kind === "shield" ? "white" : pw.kind === "rapid" ? "red" : pw.kind === "spread" ? "green" : "blue", ...(pw.life < 120 ? { ghost: true } : {}) });
-  for (const shot of s.shots) things.push({ id: shot.id, kind: "shot", x: shot.x + arenaX(shot.arena), y: shot.y, r: 40, tone: TONES[shot.seat % TONES.length]!, seat: shot.seat, angle: headingOf(shot.vx, shot.vy) });
+  for (const shot of s.shots) things.push({ id: shot.id, kind: "shot", x: shot.x + arenaX(shot.arena), y: shot.y, r: shot.power ? 60 : 40, tone: TONES[shot.seat % TONES.length]!, seat: shot.seat, angle: headingOf(shot.vx, shot.vy) });
   s.pilots.forEach((p, seat) => {
     // A pilot out of ships, flying together: the wreck, and how far a rescue has got.
     if (p.out && together(s) && s.phase !== "over") things.push({ id: -101 - seat, kind: "wreck", x: p.x, y: p.y, r: SHAPESTORM_RESCUE_REACH, tone: TONES[seat % TONES.length]!, seat, health: Math.round((p.rescue * 1000) / SHAPESTORM_RESCUE_TICKS) });
     if (!flying(p)) return;
     const boost = p.boost && p.boost.until > s.tick ? p.boost : null;
-    things.push({ id: -1 - seat, kind: "ship", x: p.x + arenaX(arenaOf(s, seat)), y: p.y, ...(boost ? { mark: boost.kind, level: Math.ceil((boost.until - s.tick) / RATE) } : {}), r: SHIP_R, core: SHIP_R - 40, tone: TONES[seat % TONES.length]!, seat, angle: p.facing, ...(p.ghost > 0 ? { ghost: true } : {}) });
+    const ship = s.rules.ships?.[seat] ?? "arrow";
+    things.push({ id: -1 - seat, kind: "ship", label: ship, x: p.x + arenaX(arenaOf(s, seat)), y: p.y, ...(boost ? { mark: boost.kind, level: Math.ceil((boost.until - s.tick) / RATE) } : {}), r: SHIP_R + SHAPESTORM_SHIPS[ship].hull, core: SHIP_R - 40 + SHAPESTORM_SHIPS[ship].hull, tone: TONES[seat % TONES.length]!, seat, angle: p.facing, ...(p.ghost > 0 ? { ghost: true } : {}) });
   });
   const score = crewScore(s);
   return {
@@ -1312,19 +1346,21 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
     mx += rand() * 2 - 1;
     my += rand() * 2 - 1;
   }
+  const ship = shipOf(s, seat);
   const len = Math.sqrt(mx * mx + my * my);
-  let dx = len > 0.05 ? rnd((mx / len) * SHAPESTORM_SPEED) : 0;
-  let dy = len > 0.05 ? rnd((my / len) * SHAPESTORM_SPEED) : 0;
-  // Without guns there's no shooting the way clear, so look ahead: of sixteen ways to fly, the one
-  // nearest where it wants to go that doesn't run into anything over the next half second.
-  if (s.rules.pacifism && len > 0.05) {
+  // Look ahead: of sixteen ways to fly, how much each runs into over the next half second (shapes
+  // where they're heading, gate posts, the walls). The way wanted counts for most; the risk takes off.
+  let want = len > 0.05 ? Math.atan2(my, mx) : Math.atan2(p.vy, p.vx);
+  let calm = Infinity;
+  let wantedRisk = 0;
+  {
     let bestScore = -Infinity;
     for (let k = 0; k < 16; k++) {
       const [ux, uy] = direction(k * 2250);
       let risk = 0;
       for (const h of [6, 14, 24, 36]) {
-        const sx = clamp(p.x + ux * SHAPESTORM_SPEED * h, SHIP_R, W - SHIP_R);
-        const sy = clamp(p.y + uy * SHAPESTORM_SPEED * h, SHIP_R, H - SHIP_R);
+        const sx = clamp(p.x + ux * ship.speed * h, SHIP_R, W - SHIP_R);
+        const sy = clamp(p.y + uy * ship.speed * h, SHIP_R, H - SHIP_R);
         for (const f of s.foes) {
           if (f.arena !== arena || f.warp > h) continue;
           if (f.kind === "gate") {
@@ -1337,30 +1373,58 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
           }
           const fx = f.x + f.vx * h;
           const fy = f.y + f.vy * h;
-          const clear = Math.sqrt((sx - fx) * (sx - fx) + (sy - fy) * (sy - fy)) - f.r - SHIP_R;
+          const clear = Math.sqrt((sx - fx) * (sx - fx) + (sy - fy) * (sy - fy)) - f.r - SHIP_R - ship.hull;
           if (clear < 300) risk += (300 - clear) * (300 - clear) * (30 / h);
         }
         const edge = Math.min(sx, sy, W - sx, H - sy);
-        if (edge < 700) risk += (700 - edge) * (700 - edge) * 0.15;
+        if (s.rules.pacifism && edge < 700) risk += (700 - edge) * (700 - edge) * 0.15;
       }
-      const score = ((ux * mx + uy * my) / len) * 40_000 * (0.5 + skill) - risk;
-      if (score > bestScore) {
+      calm = Math.min(calm, risk);
+      const toward = len > 0.05 ? (ux * mx + uy * my) / len : 0;
+      if (toward > 0.92) wantedRisk = Math.max(wantedRisk, risk);
+      const score = toward * 40_000 * (0.5 + skill) - risk;
+      if (len > 0.05 && score > bestScore) {
         bestScore = score;
-        dx = rnd(ux * SHAPESTORM_SPEED);
-        dy = rnd(uy * SHAPESTORM_SPEED);
+        want = Math.atan2(uy, ux);
       }
     }
+  }
+  // Steer rather than snap: from the way it was going, turn at most so far a tick (further when
+  // something is about to hit), and ease off the stick through a tight turn, so it flies in curves.
+  let dx = 0;
+  let dy = 0;
+  if (len > 0.05 || calm > 0) {
+    const moving = p.vx !== 0 || p.vy !== 0;
+    const was = moving ? Math.atan2(p.vy, p.vx) : want;
+    let turn = want - was;
+    while (turn > Math.PI) turn -= Math.PI * 2;
+    while (turn < -Math.PI) turn += Math.PI * 2;
+    const urgent = danger < 350 + ship.hull;
+    const most = ((urgent ? 40 : 9 + 9 * skill) * Math.PI) / 180;
+    const heading = was + Math.max(-most, Math.min(most, turn));
+    const ease = 0.6 + 0.4 * Math.max(0, Math.cos(turn));
+    dx = rnd(Math.cos(heading) * SHAPESTORM_SPEED * ease);
+    dy = rnd(Math.sin(heading) * SHAPESTORM_SPEED * ease);
   }
   let aim: number = SHAPESTORM_NO_AIM;
   if (target && !s.rules.pacifism) {
     // Where it will be by the time a shot gets there, more or less.
-    const lead = Math.min(20, rnd(targetD / SHOT_SPEED));
+    const lead = Math.min(20, rnd(targetD / ship.shot));
     const tx = target.x + target.vx * lead;
     const ty = target.y + target.vy * lead;
-    aim = (rnd((Math.atan2(ty - p.y, tx - p.x) * 18000) / Math.PI) + 36000) % 36000;
+    const exact = (rnd((Math.atan2(ty - p.y, tx - p.x) * 18000) / Math.PI) + 36000) % 36000;
+    // The guns swing round too, quicker for a better pilot, rather than jumping from one shape to the next.
+    const swing = Math.round(1800 + 2700 * skill);
+    const off = ((exact - p.facing + 54000) % 36000) - 18000;
+    aim = (p.facing + Math.max(-swing, Math.min(swing, off)) + 36000) % 36000;
     if (rand() < sloppy) aim = (aim + Math.floor(rand() * 3000) - 1500 + 36000) % 36000;
   }
-  const bomb = skill >= 0.3 && p.bombs > 0 && p.ghost === 0 && danger < 160 && !p.bombHeld;
+  // A bomb when there's no way out: every way to fly runs into something, and something is close.
+  // A better pilot keeps one back until it's needed and doesn't waste it on a moment's crowding; with
+  // bombs to spare (or about to be lost with the ship) it's freer with them. Never in a moment's safety.
+  const cornered = calm > (60_000 + 140_000 * skill) * (p.bombs >= 3 ? 0.6 : 1);
+  const swamped = danger < 260 + ship.hull && wantedRisk > 40_000;
+  const bomb = skill >= 0.3 && p.bombs > 0 && p.ghost === 0 && !p.bombHeld && !p.boost?.kind.startsWith("shield") && (cornered || swamped || (danger < 150 + ship.hull && skill < 0.5));
   return safeInput({ dx, dy, aim, bomb });
 }
 
@@ -1406,6 +1470,8 @@ function normalize(rules: unknown): ShapestormRules {
     extras: typeof given.extras === "boolean" ? given.extras : preset.extras,
     pacifism: typeof given.pacifism === "boolean" ? given.pacifism : preset.pacifism,
     ...(isBulwarkDay(given.day) ? { day: given.day } : {}),
+    // Ships only when one isn't an Arrow, so rules that don't choose stay as they were.
+    ...(Array.isArray(given.ships) && given.ships.slice(0, 4).some((id) => isShip(id) && id !== "arrow") ? { ships: given.ships.slice(0, 4).map((id) => (isShip(id) ? id : "arrow")) } : {}),
   };
 }
 
@@ -1446,8 +1512,10 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
         `Swarms come in along the walls, bigger every ${SHAPESTORM_LEVEL_SECONDS} seconds.`,
         ...(rules.overflow ? [`Overflow: everyone has an arena of their own. Every ${SHAPESTORM_OVERFLOW_EVERY} shapes you take sends a pack of invaders into everyone else's. Last one flying wins.`] : []),
       ];
+    const ships = rules.ships ? [`Ships: ${rules.ships.map((id, seat) => `${who(seat)} ${SHAPESTORM_SHIPS[id].name}`).join(", ")}.`] : [];
     return [
       ...(rules.day ? [`The daily run for ${rules.day}: the same shapes for everyone who plays it today.`] : []),
+      ...ships,
       `Each pilot has ${rules.lives === 1 ? "one ship" : `${rules.lives} ships`} and ${rules.bombs === 1 ? "one bomb" : `${rules.bombs} bombs`}.`,
       rules.pace === 100 ? "The shapes move at their usual pace." : `The shapes move at ${rules.pace}% of their usual pace.`,
       `A new level every ${SHAPESTORM_LEVEL_SECONDS} seconds: more shapes, and quicker.`,
@@ -1479,7 +1547,7 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
       phase: "play",
       pilots: Array.from({ length: count }, (_, seat) => {
         const [x, y] = startAt(seat, count, rules.overflow);
-        return { x, y, facing: 27000, pressure: 0, outAt: 0, boost: null, lives: rules.lives, bombs: rules.bombs, out: false, down: 0, ghost: GHOST_TICKS, cool: 0, bombHeld: false, score: 0, mult: 1, kills: 0, shards: 0, nextLife: 100_000, nextBomb: 150_000, rescue: 0 };
+        return { x, y, vx: 0, vy: 0, facing: 27000, pressure: 0, outAt: 0, boost: null, lives: rules.lives, bombs: rules.pacifism ? 0 : Math.min(MAX_BOMBS, rules.bombs + SHAPESTORM_SHIPS[rules.ships?.[seat] ?? "arrow"].bombs), out: false, down: 0, ghost: GHOST_TICKS, cool: 0, bombHeld: false, score: 0, mult: 1, kills: 0, shards: 0, nextLife: 100_000, nextBomb: 150_000, rescue: 0 };
       }),
       shots: [],
       foes: [],

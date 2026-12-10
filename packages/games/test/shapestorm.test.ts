@@ -2,7 +2,7 @@
 // ship halves it, a splitter breaks into spinners, a well pulls and swallows and bursts, a bomb
 // clears the arena for nothing, more guns come with the score, and the levels come with time.
 import { describe, expect, it } from "vitest";
-import { SHAPESTORM_ARENA_GAP, SHAPESTORM_FIELD, SHAPESTORM_OVERFLOW_EVERY, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_RESCUE_TICKS, SHAPESTORM_SPEED, SHAPESTORM_GATE_HALF, shapestorm, shapestormDaily, type ShapestormInput, type ShapestormState } from "../src/index.js";
+import { SHAPESTORM_ARENA_GAP, SHAPESTORM_FIELD, SHAPESTORM_OVERFLOW_EVERY, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_RESCUE_TICKS, SHAPESTORM_SPEED, SHAPESTORM_GATE_HALF, shapestorm, shapestormDaily, SHAPESTORM_SHIPS, type ShapestormInput, type ShapestormState } from "../src/index.js";
 
 const STANDARD = SHAPESTORM_PRESETS[0]!;
 const still: ShapestormInput = { dx: 0, dy: 0, aim: SHAPESTORM_NO_AIM, bomb: false };
@@ -356,5 +356,70 @@ describe("Shapestorm", () => {
     for (let i = 0; i < 600; i++) shapestorm.step(other, [still]);
     expect(JSON.stringify(other.foes)).not.toBe(JSON.stringify(a.foes));
     expect(shapestorm.normalize({ id: "daily", day: "not a day" }).day).toBeUndefined();
+  });
+
+  it("flies each ship its own way: speed, shots, hits and its pull on shards", () => {
+    const rules = shapestorm.normalize({ ...STANDARD, ships: ["dart", "hammer", "comet", "nonsense"] });
+    expect(rules.ships).toEqual(["dart", "hammer", "comet", "arrow"]);
+    expect(shapestorm.normalize({ ...STANDARD, ships: ["arrow"] }).ships).toBeUndefined();
+    const s = shapestorm.newGame(rules, 4, 1);
+    s.spawnCool = [1e9];
+    s.powerCool = 1e9;
+    expect(s.pilots[1]!.bombs).toBe(STANDARD.bombs + 1);
+    const at = s.pilots.map((p) => p.x);
+    shapestorm.step(s, [{ ...still, dx: SHAPESTORM_SPEED }, { ...still, dx: SHAPESTORM_SPEED }, still, still]);
+    expect(s.pilots[0]!.x - at[0]!).toBe(SHAPESTORM_SHIPS.dart.speed);
+    expect(s.pilots[1]!.x - at[1]!).toBe(SHAPESTORM_SHIPS.hammer.speed);
+    expect(shapestorm.view(s).things.find((t) => t.kind === "ship" && t.seat === 1)?.label).toBe("hammer");
+    // The Hammer's shot takes two off: a guard from behind goes in one.
+    const h = shapestorm.newGame(shapestorm.normalize({ ...STANDARD, ships: ["hammer"] }), 1, 1);
+    h.spawnCool = [1e9];
+    const guard = shape(h, "guard", 3000, 2400);
+    // Facing away, its back to the guns.
+    guard.a = 27000;
+    let gone = false;
+    let hits = 0;
+    for (let i = 0; i < 12 && !gone; i++) {
+      shapestorm.step(h, [aim(27000)]);
+      hits += kinds(h).filter((k) => k === "hit").length;
+      gone = !h.foes.includes(guard);
+    }
+    expect(gone).toBe(true);
+    expect(hits).toBe(0);
+    // The Comet draws a shard in from further than an Arrow does.
+    for (const [ship, pulled] of [["arrow", false], ["comet", true]] as const) {
+      const c = shapestorm.newGame(shapestorm.normalize({ ...STANDARD, ships: [ship] }), 1, 1);
+      c.spawnCool = [1e9];
+      c.shards.push({ id: c.nextId++, arena: 0, x: 3000 + 1300, y: 3000, vx: 0, vy: 0, life: 200 });
+      shapestorm.step(c, [still]);
+      expect(c.shards[0]!.x < 4300).toBe(pulled);
+    }
+  });
+
+  it("steers a computer pilot in curves, and swings its guns round rather than jumping", () => {
+    const s = shapestorm.newGame(STANDARD, 1, 7);
+    let last: ShapestormInput | null = null;
+    let worst = 0;
+    for (let i = 0; i < 3000 && s.phase === "play"; i++) {
+      const input = shapestorm.bot(s, 0, { skill: 0.8, sloppy: 0 } as never, () => 0.5);
+      if (last && (last.dx || last.dy) && (input.dx || input.dy)) {
+        let d = Math.abs(Math.atan2(input.dy, input.dx) - Math.atan2(last.dy, last.dx));
+        if (d > Math.PI) d = Math.PI * 2 - d;
+        worst = Math.max(worst, (d * 180) / Math.PI);
+      }
+      last = input;
+      shapestorm.step(s, [input]);
+    }
+    expect(worst).toBeLessThanOrEqual(42);
+  });
+
+  it("has a computer pilot bomb its way out when it's hemmed in, not before", () => {
+    const s = quiet();
+    expect(shapestorm.bot(s, 0, { skill: 0.9, sloppy: 0 } as never, () => 0.5).bomb).toBe(false);
+    for (let i = 0; i < 12; i++) {
+      const [dx, dy] = [Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6)];
+      shape(s, "chaser", 3000 + Math.round(dx * 420), 3000 + Math.round(dy * 420));
+    }
+    expect(shapestorm.bot(s, 0, { skill: 0.9, sloppy: 0 } as never, () => 0.5).bomb).toBe(true);
   });
 });
