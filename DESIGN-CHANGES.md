@@ -392,3 +392,11 @@ Asked for: "keep it going, all of the iterations". The next on the list after sh
 - **The computer pilot in Pacifism** heads for the gate with most round it and comes at it square on, and looks half a second ahead over sixteen ways to fly rather than pushing away from every shape (which herded it into corners). Over six runs at skill 0.8 it lasts 50–200 s and gets 10–60 gates.
 - **The daily run**: Standard, with the random numbers taken from the day (`shapestormDaily`), like Tower of Ryan's; the parlor keeps the streak and the best.
 
+### Shapestorm: ships to choose, and computer pilots that steer and bomb (0.1.58)
+
+Asked for: "more ship types to choose from, and the ai to use bombs better and more fluidly steer instead of instant turning".
+
+- **Four ships** (`SHAPESTORM_SHIPS`), chosen per seat in the rules (`ships`): Arrow (as before), Dart (quick, small, long quick shots, a little slower to fire), Hammer (slower and bigger, shots take two off, a bomb more) and Comet (pulls shards in from much further, short-range guns). Decided: the choice lives in the rules, one a seat, so a replay and a score check fly the same ships; rules with every ship an Arrow carry no `ships` at all, so every earlier run and preset is unchanged. Over six runs each at skill 0.8 the bots last 240–276 s whichever they fly (Arrow 269, Dart 276, Hammer 240, Comet 247), the Hammer's worth coming against guards and bosses.
+- **Steering**: a computer pilot now turns from the way it was flying by at most 9° to 16° a tick (by skill; 40° when something is about to hit), easing off the stick through a tight turn, so it flies in curves instead of snapping. Its guns swing round at 18° to 45° a tick rather than jumping between targets. The look-ahead over sixteen headings that Pacifism used now steers in every mode. Measured over two minutes of three runs: turns over 45° in a tick went from 1,605 to 0 (Standard) and 5,066 to 2 (Pacifism).
+- **Bombs**: before, a bot bombed only with a shape already on top of it, and a third of its lost ships went with bombs unused. Now it bombs when every heading runs into something over the next half second (keeping one back longer the better it is, freer with three or more), or when it's swamped where it wants to go. Over six runs: ships lost with a bomb in hand 16 → 0, and bots last 269 s on average, from 226.
+
