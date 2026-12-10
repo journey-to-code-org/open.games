@@ -318,7 +318,7 @@ function spawnWave(s: ShapestormState, arena: number) {
   if (r >= 1 && wells < Math.min(3, 1 + Math.floor(r / 3)) && roll < 0.12) {
     const [x, y] = clearSpot(s, rand, 2200, arena);
     add(s, "well", x, y, arena);
-  } else if (r >= 1 && roll < 0.35) {
+  } else if (roll < 0.3) {
     // A swarm from every corner at once.
     const kind = rand() < 0.5 ? "chaser" : r >= 2 ? "dodger" : "drifter";
     const each = Math.min(6, 1 + Math.floor(r / 2));
@@ -335,13 +335,13 @@ function spawnWave(s: ShapestormState, arena: number) {
       }
     }
   } else {
-    const count = Math.min(14, 2 + r + Math.floor(rand() * (2 + r)));
+    const count = Math.min(20, 4 + 2 * r + Math.floor(rand() * (3 + r)));
     for (let i = 0; i < count; i++) {
       const [x, y] = clearSpot(s, rand, 1600, arena);
       add(s, pickShape(s, rand), x, y, arena);
     }
   }
-  s.spawnCool[arena] = Math.max(45, 160 - r * 14) + Math.floor(rand() * 60);
+  s.spawnCool[arena] = Math.max(40, 130 - r * 10) + Math.floor(rand() * 40);
 }
 
 function dropShards(s: ShapestormState, x: number, y: number, count: number, arena: number) {
@@ -802,6 +802,17 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
     if (d < 1600) {
       mx += (dx / d) * 0.4;
       my += (dy / d) * 0.4;
+    }
+  }
+  // Not on top of a crewmate: spread out and cover more of the arena.
+  for (const [other, o] of s.pilots.entries()) {
+    if (o === p || !flying(o) || arenaOf(s, other) !== arena) continue;
+    const dx = p.x - o.x;
+    const dy = p.y - o.y;
+    const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+    if (d < 1500) {
+      mx += (dx / d) * ((1500 - d) / 1500) * 0.8;
+      my += (dy / d) * ((1500 - d) / 1500) * 0.8;
     }
   }
   // A crewmate's wreck: go and stand beside it.
