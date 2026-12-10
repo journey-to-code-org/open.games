@@ -15,9 +15,9 @@ function quiet(seats = 1): ShapestormState {
   for (const p of s.pilots) p.ghost = 0;
   return s;
 }
-function shape(s: ShapestormState, kind: "drifter" | "chaser" | "dodger" | "splitter" | "spinner" | "well", x: number, y: number) {
-  const hp = kind === "splitter" ? 2 : kind === "well" ? 14 : 1;
-  const r = { drifter: 170, chaser: 180, dodger: 190, splitter: 230, spinner: 110, well: 300 }[kind];
+function shape(s: ShapestormState, kind: "drifter" | "chaser" | "dodger" | "splitter" | "spinner" | "well" | "guard" | "boss", x: number, y: number) {
+  const hp = kind === "splitter" || kind === "guard" ? 2 : kind === "well" ? 14 : kind === "boss" ? 50 : 1;
+  const r = { drifter: 170, chaser: 180, dodger: 190, splitter: 230, spinner: 110, well: 300, guard: 230, boss: 700 }[kind];
   s.foes.push({ id: s.nextId++, kind, arena: 0, x, y, vx: 0, vy: 0, r, hp, max: hp, worth: kind === "well" ? 1000 : 50, t: 0, warp: 0, a: 0 });
   return s.foes[s.foes.length - 1]!;
 }
@@ -212,5 +212,91 @@ describe("Shapestorm", () => {
     expect(shapestorm.summary(s).over).toBe(true);
     expect(kinds(s)).toContain("won");
     expect(shapestorm.summary(s).order).toEqual([0, 1]);
+  });
+
+  it("hurts a snake only at the head: its tail soaks the shots up", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    // A snake lying across the ship's line of fire, its head off to one side.
+    s.foes.push({ id: s.nextId++, kind: "snake", arena: 0, x: p.x + 900, y: p.y - 1200, vx: 0, vy: 0, r: 170, hp: 3, max: 3, worth: 150, t: 0, warp: 0, a: 9000, tail: Array.from({ length: 18 }, (_, i) => (i % 2 ? p.y - 1050 + (i >> 1) * 150 : p.x + 900)) });
+    for (let i = 0; i < 12; i++) shapestorm.step(s, [aim(0)]);
+    expect(kinds(s).concat()).not.toContain("boom");
+    expect(s.foes[0]!.hp).toBe(3);
+  });
+
+  it("stops shots at a guard's shield from the front, but not from behind", () => {
+    const front = quiet();
+    const g = shape(front, "guard", front.pilots[0]!.x + 900, front.pilots[0]!.y);
+    g.a = 18000; // facing the ship
+    g.t = -1e6;
+    for (let i = 0; i < 10; i++) shapestorm.step(front, [aim(0)]);
+    expect(g.hp).toBe(2);
+    const behind = quiet();
+    const h = shape(behind, "guard", behind.pilots[0]!.x + 900, behind.pilots[0]!.y);
+    h.a = 0; // facing away
+    for (let i = 0; i < 6 && h.hp === 2; i++) {
+      h.a = 0;
+      shapestorm.step(behind, [aim(0)]);
+    }
+    expect(h.hp).toBeLessThan(2);
+  });
+
+  it("brings a boss every fifth level, alone, which can only be hurt with its shell open", () => {
+    const s = shapestorm.newGame(STANDARD, 1, 3);
+    s.tick = 60 * SHAPESTORM_LEVEL_SECONDS * 4 - 1;
+    s.level = 4;
+    s.pilots[0]!.ghost = 1e6;
+    shapestorm.step(s, [still]);
+    expect(s.level).toBe(5);
+    expect(kinds(s)).toContain("boss");
+    const boss = s.foes.find((f) => f.kind === "boss")!;
+    expect(boss).toBeDefined();
+    expect(shapestorm.view(s).things.find((t) => t.kind === "foe:boss")!.mark).toBe("closed");
+    // Nothing else comes while it's there (only what it calls in).
+    s.spawnCool = [1];
+    shapestorm.step(s, [still]);
+    expect(s.foes.filter((f) => !["boss", "bolt", "drifter"].includes(f.kind))).toHaveLength(0);
+    // Shot while closed: it doesn't notice.
+    boss.warp = 0;
+    boss.t = 10;
+    const hp = boss.hp;
+    s.pilots[0]!.x = boss.x;
+    s.pilots[0]!.y = boss.y + 1400;
+    for (let i = 0; i < 10; i++) {
+      boss.t = 10;
+      shapestorm.step(s, [aim(27000)]);
+    }
+    expect(boss.hp).toBe(hp);
+    for (let i = 0; i < 10; i++) {
+      boss.t = 300;
+      shapestorm.step(s, [aim(27000)]);
+    }
+    expect(boss.hp).toBeLessThan(hp);
+  });
+
+  it("gives a power-up for its time to whoever flies over it", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    s.powers.push({ id: s.nextId++, arena: 0, kind: "rapid", x: p.x, y: p.y, life: 100 });
+    shapestorm.step(s, [still]);
+    expect(p.boost?.kind).toBe("rapid");
+    expect(kinds(s)).toContain("power");
+    // Rapid fire: a shot every other tick.
+    const before = s.shots.length;
+    for (let i = 0; i < 10; i++) shapestorm.step(s, [aim(0)]);
+    expect(s.shots.length - before).toBeGreaterThanOrEqual(5);
+    s.tick = p.boost!.until;
+    shapestorm.step(s, [still]);
+    expect(p.boost).toBeNull();
+  });
+
+  it("breaks shapes against a shielded ship, for their points", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    p.boost = { kind: "shield", until: s.tick + 100 };
+    shape(s, "chaser", p.x, p.y);
+    shapestorm.step(s, [still]);
+    expect(p.lives).toBe(STANDARD.lives);
+    expect(p.score).toBeGreaterThan(0);
   });
 });

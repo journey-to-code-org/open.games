@@ -115,6 +115,13 @@ Shapes warp in for a moment (they can't hurt or be hurt while they do) away from
 | Splitter | Takes two hits, and breaks into three spinners |
 | Spinner | Wheels in fast |
 | Well | Stays put and pulls ships, shapes and shards in (`SHAPESTORM_WELL_REACH`); swallows the shapes that reach it, growing tougher, and bursts into eight spinners after twelve |
+| Snake | Weaves towards you with a tail of nine pieces following it; only the head can be hurt, and the tail soaks shots up and is deadly to touch (from level 3) |
+| Layer | Drifts in straight lines, bouncing, and leaves a mine every couple of seconds; mines sit for twenty seconds unless shot, and leave no shard (from level 4) |
+| Guard | Turns slowly to face you behind a shield that stops shots within 70° of its front (from level 5) |
+| Boss | Every `SHAPESTORM_BOSS_EVERY`th level, one in every arena someone's in, and nothing else comes while it's there. Its shell is closed for four seconds and open for three, and only open can it be hurt; it throws a ring of bolts every second and a quarter and calls in drifters. Tougher every time, and for a crew. A bomb only knocks it. Thirty shards when it goes |
+| Bolt | A boss's: flies straight until a wall or four seconds; can't be shot |
+
+Power-ups (`SHAPESTORM_POWERS`) drift into each arena someone's flying in every 22 to 40 seconds and lie for ten: fly over one to take it, for ten seconds (the shield, seven). Rapid fire (a shot every other tick), spread (two more shots, wide), bounce (shots turn back off a wall once) and shield (shapes break against the ship, for their points, all but a boss and a snake's tail). A shot stopped by a shield, a shell or a tail is a `clang`.
 
 Every shape brought down pays its worth times the pilot's multiplier and leaves a shard (a well, ten). A shard drifts to a stop, is drawn to a ship close by, and is gone after five seconds; each one picked up puts that pilot's multiplier up one, to ×99. Losing a ship halves it, and clears the shapes near where it went down. More guns come with the score (two side by side at 15,000, a spread of three at 60,000), and with `extras` an extra ship at 100,000, then each at two and a half times the last, and a bomb at 150,000, then each at three times the last. A bomb clears the arena for no points. The game is over when every ship is gone.
 
