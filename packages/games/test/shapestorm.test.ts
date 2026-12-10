@@ -2,7 +2,7 @@
 // ship halves it, a splitter breaks into spinners, a well pulls and swallows and bursts, a bomb
 // clears the arena for nothing, more guns come with the score, and the levels come with time.
 import { describe, expect, it } from "vitest";
-import { SHAPESTORM_ARENA_GAP, SHAPESTORM_FIELD, SHAPESTORM_OVERFLOW_EVERY, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_RESCUE_TICKS, SHAPESTORM_SPEED, shapestorm, type ShapestormInput, type ShapestormState } from "../src/index.js";
+import { SHAPESTORM_ARENA_GAP, SHAPESTORM_FIELD, SHAPESTORM_OVERFLOW_EVERY, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_RESCUE_TICKS, SHAPESTORM_SPEED, SHAPESTORM_GATE_HALF, shapestorm, shapestormDaily, type ShapestormInput, type ShapestormState } from "../src/index.js";
 
 const STANDARD = SHAPESTORM_PRESETS[0]!;
 const still: ShapestormInput = { dx: 0, dy: 0, aim: SHAPESTORM_NO_AIM, bomb: false };
@@ -298,5 +298,63 @@ describe("Shapestorm", () => {
     shapestorm.step(s, [still]);
     expect(p.lives).toBe(STANDARD.lives);
     expect(p.score).toBeGreaterThan(0);
+  });
+
+  it("has no guns and no bombs in Pacifism", () => {
+    const rules = shapestorm.normalize({ id: "pacifism", bombs: 4 });
+    expect(rules.pacifism).toBe(true);
+    expect(rules.bombs).toBe(0);
+    const s = shapestorm.newGame(rules, 1, 1);
+    s.spawnCool = [1e9];
+    for (let i = 0; i < 30; i++) shapestorm.step(s, [{ ...still, aim: 0, bomb: i % 2 === 0 }]);
+    expect(s.shots).toHaveLength(0);
+    expect(kinds(s)).not.toContain("bomb");
+  });
+
+  it("sets a gate off when a ship flies through its beam, taking every shape round it", () => {
+    const s = shapestorm.newGame(shapestorm.normalize({ id: "pacifism" }), 1, 1);
+    s.spawnCool = [1e9];
+    s.pilots[0]!.ghost = 0;
+    s.foes.push({ id: s.nextId++, kind: "gate", arena: 0, x: 3000, y: 2600, vx: 0, vy: 0, r: 90, hp: 1, max: 1, worth: 0, t: 1, warp: 0, a: 0 });
+    const near = shape(s, "chaser", 3600, 2000);
+    near.warp = 0;
+    const far = shape(s, "drifter", 500, 500);
+    let gate = false;
+    for (let i = 0; i < 12 && !gate; i++) {
+      shapestorm.step(s, [{ ...still, dy: -SHAPESTORM_SPEED }]);
+      gate = kinds(s).includes("gate");
+    }
+    expect(gate).toBe(true);
+    expect(s.foes.some((f) => f.kind === "gate")).toBe(false);
+    expect(s.foes).not.toContain(near);
+    expect(s.foes).toContain(far);
+    expect(s.pilots[0]!.score).toBeGreaterThan(0);
+    expect(s.pilots[0]!.out || s.pilots[0]!.down > 0).toBe(false);
+  });
+
+  it("loses the ship that touches a gate's post", () => {
+    const s = shapestorm.newGame(shapestorm.normalize({ id: "pacifism" }), 1, 1);
+    s.spawnCool = [1e9];
+    s.pilots[0]!.ghost = 0;
+    // A post right where the ship is.
+    s.foes.push({ id: s.nextId++, kind: "gate", arena: 0, x: 3000 - SHAPESTORM_GATE_HALF, y: 3000, vx: 0, vy: 0, r: 90, hp: 1, max: 1, worth: 0, t: 1, warp: 0, a: 0 });
+    shapestorm.step(s, [still]);
+    expect(kinds(s)).toContain("down");
+  });
+
+  it("gives everyone the same daily run, whatever the seed", () => {
+    const rules = shapestorm.normalize(shapestormDaily("2026-12-10"));
+    expect(rules.day).toBe("2026-12-10");
+    const a = shapestorm.newGame(rules, 1, 1);
+    const b = shapestorm.newGame(rules, 1, 999);
+    for (let i = 0; i < 600; i++) {
+      shapestorm.step(a, [still]);
+      shapestorm.step(b, [still]);
+    }
+    expect(JSON.stringify(a.foes)).toBe(JSON.stringify(b.foes));
+    const other = shapestorm.newGame(shapestorm.normalize(shapestormDaily("2026-12-11")), 1, 1);
+    for (let i = 0; i < 600; i++) shapestorm.step(other, [still]);
+    expect(JSON.stringify(other.foes)).not.toBe(JSON.stringify(a.foes));
+    expect(shapestorm.normalize({ id: "daily", day: "not a day" }).day).toBeUndefined();
   });
 });

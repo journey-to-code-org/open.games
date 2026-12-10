@@ -383,3 +383,12 @@ The next phase of the list: more shapes, bosses, and power-ups. Each is meant to
 - **Power-ups,** rare (every 22–40 seconds) and short (ten seconds): rapid fire, wide spread, bouncing shots, and a shield that shapes break against for their points. In Overflow everyone gets the same chance at once.
 - **Turning is exact:** a snake's and a guard's turning needs which way the ship is; that's worked out from the physics core's exact directions (the best of every ten degrees, then every degree), not `Math.atan2`, so the game still plays the same everywhere.
 - Computer pilots aim at what can be hurt (not bolts, and a closed boss only when there's nothing else), keep clear of tails, and detour for power-ups. They still last about four minutes on Standard, now usually beating the first boss.
+
+### Shapestorm: Pacifism and the daily run (0.1.57)
+
+Asked for: "keep it going, all of the iterations". The next on the list after shapes, bosses and power-ups were more ways to play and a reason to come back each day.
+
+- **Pacifism**: no guns, no bombs, one ship. Gates drift about; flying through a gate's beam blows up everything within 1,500 of it, for their points and shards, and its posts kill. Decided: chasers only (drifters early), coming along the wall furthest from you so there's always room to reach a gate; shapes at four fifths of their pace, since a ship that can't shoot needs the speed to herd them; no bosses or power-ups, which are built round shooting. It works with a crew and in Overflow too (taking shapes with gates sends invaders as shooting does).
+- **The computer pilot in Pacifism** heads for the gate with most round it and comes at it square on, and looks half a second ahead over sixteen ways to fly rather than pushing away from every shape (which herded it into corners). Over six runs at skill 0.8 it lasts 50–200 s and gets 10–60 gates.
+- **The daily run**: Standard, with the random numbers taken from the day (`shapestormDaily`), like Tower of Ryan's; the parlor keeps the streak and the best.
+

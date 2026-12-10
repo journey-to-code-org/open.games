@@ -39,6 +39,7 @@ import { direction } from "@journey-to-code/physics";
 import type { PlayStyle } from "@journey-to-code/rules";
 import { points, touching, toward, type ArcadeEvent, type ArcadeGame, type ArcadeSummary, type ArcadeThing, type ArcadeView } from "./arcade.js";
 import { nextRandom, who, type BaseRules } from "./table.js";
+import { bulwarkDailySeed, isBulwarkDay } from "./bulwark-wild.js";
 
 export const SHAPESTORM_FIELD = { width: 6000, height: 6000 };
 /** The furthest a ship flies in a tick, in any direction. */
@@ -46,7 +47,7 @@ export const SHAPESTORM_SPEED = 50;
 /** No aim: the guns are quiet. */
 export const SHAPESTORM_NO_AIM = -1;
 /** The shapes. */
-export const SHAPESTORM_SHAPES = ["drifter", "chaser", "dodger", "splitter", "spinner", "well", "invader", "snake", "layer", "mine", "guard", "boss", "bolt"] as const;
+export const SHAPESTORM_SHAPES = ["drifter", "chaser", "dodger", "splitter", "spinner", "well", "invader", "snake", "layer", "mine", "guard", "boss", "bolt", "gate"] as const;
 /** What a power-up gives, for ten seconds (the shield, seven). */
 export const SHAPESTORM_POWERS = ["rapid", "spread", "bounce", "shield"] as const;
 export type ShapestormPower = (typeof SHAPESTORM_POWERS)[number];
@@ -98,6 +99,11 @@ const SHIELD_TICKS = 420;
 const POWER_LIES = 600;
 /** Shapes swallowed by a well before it bursts. */
 const WELL_BURST = 12;
+/** Pacifism: half a gate's length, the reach of its blast, and how far from the beam a ship sets it off. */
+export const SHAPESTORM_GATE_HALF = 450;
+export const SHAPESTORM_GATE_BLAST = 1500;
+const GATE_POST = 90;
+const GATE_BEAM = 100;
 
 export interface ShapestormRules extends BaseRules {
   /** Ships each pilot starts with. */
@@ -112,15 +118,23 @@ export interface ShapestormRules extends BaseRules {
   together: boolean;
   /** Extra ships and bombs with the score: a ship at 100,000, 250,000 and on, each two and a half times the last; a bomb at 150,000, then three times the last each time. */
   extras: boolean;
+  /** Pacifism: no guns and no bombs. Fly through a gate's beam to blow up every shape round it; touch its posts and the ship's gone. */
+  pacifism: boolean;
+  /** The daily run: the day ("2026-12-10") whose shapes everybody gets, whatever the seed. */
+  day?: string;
 }
 
 export const SHAPESTORM_PRESETS: ShapestormRules[] = [
-  { id: "standard", name: "Standard", lives: 3, bombs: 3, pace: 100, overflow: false, together: true, extras: true },
-  { id: "gentle", name: "Gentle", lives: 5, bombs: 5, pace: 80, overflow: false, together: true, extras: true },
-  { id: "frantic", name: "Frantic", lives: 3, bombs: 2, pace: 125, overflow: false, together: true, extras: true },
-  { id: "onelife", name: "One life", lives: 1, bombs: 3, pace: 100, overflow: false, together: true, extras: false },
-  { id: "overflow", name: "Overflow", lives: 3, bombs: 2, pace: 100, overflow: true, together: false, extras: true },
+  { id: "standard", name: "Standard", lives: 3, bombs: 3, pace: 100, overflow: false, together: true, extras: true, pacifism: false },
+  { id: "gentle", name: "Gentle", lives: 5, bombs: 5, pace: 80, overflow: false, together: true, extras: true, pacifism: false },
+  { id: "frantic", name: "Frantic", lives: 3, bombs: 2, pace: 125, overflow: false, together: true, extras: true, pacifism: false },
+  { id: "onelife", name: "One life", lives: 1, bombs: 3, pace: 100, overflow: false, together: true, extras: false, pacifism: false },
+  { id: "overflow", name: "Overflow", lives: 3, bombs: 2, pace: 100, overflow: true, together: false, extras: true, pacifism: false },
+  { id: "pacifism", name: "Pacifism", lives: 1, bombs: 0, pace: 100, overflow: false, together: true, extras: false, pacifism: true },
 ];
+
+/** The daily run's rules for a day: Standard, with the same shapes for everybody who plays it. */
+export const shapestormDaily = (day: string): ShapestormRules => ({ ...SHAPESTORM_PRESETS[0]!, id: "daily", name: `Daily ${day}`, day });
 
 /** What a pilot's controls are doing during a tick. */
 export interface ShapestormInput {
@@ -278,6 +292,7 @@ const FOES: Record<ShapestormShape, { r: number; hp: number; worth: number; tone
   layer: { r: 220, hp: 2, worth: 150, tone: "yellow" },
   mine: { r: 110, hp: 1, worth: 10, tone: "red" },
   guard: { r: 230, hp: 2, worth: 200, tone: "silver" },
+  gate: { r: GATE_POST, hp: 1, worth: 0, tone: "yellow" },
   boss: { r: 700, hp: 80, worth: 25_000, tone: "red" },
   bolt: { r: 70, hp: 1, worth: 0, tone: "pink" },
   spinner: { r: 110, hp: 1, worth: 50, tone: "pink" },
@@ -286,7 +301,7 @@ const FOES: Record<ShapestormShape, { r: number; hp: number; worth: number; tone
 
 const rank = (s: ShapestormState) => s.level - 1;
 /** A speed for a shape, by the game's pace and how far it's got. */
-const speed = (s: ShapestormState, base: number, perLevel: number, most: number) => rnd((Math.min(most, base + perLevel * rank(s)) * s.rules.pace) / 100);
+const speed = (s: ShapestormState, base: number, perLevel: number, most: number) => rnd((Math.min(most, base + perLevel * rank(s)) * s.rules.pace * (s.rules.pacifism ? 0.8 : 1)) / 100);
 const flying = (p: Pilot) => !p.out && p.down === 0;
 const crewScore = (s: ShapestormState) => s.pilots.reduce((sum, p) => sum + p.score, 0);
 /** Flying as a crew: one multiplier, and rescues. */
@@ -370,6 +385,7 @@ function pickShape(s: ShapestormState, rand: () => number): ShapestormShape {
 /** The next lot: shapes scattered about, a swarm from the corners, a ring round a ship, or a well. */
 function spawnWave(s: ShapestormState, arena: number) {
   const rand = nextRandom(s);
+  if (s.rules.pacifism) return pacifistWave(s, arena, rand);
   // A boss has the arena to itself (and what it calls in).
   if (s.foes.some((f) => f.kind === "boss" && f.arena === arena)) {
     s.spawnCool[arena] = 120;
@@ -405,6 +421,64 @@ function spawnWave(s: ShapestormState, arena: number) {
     }
   }
   s.spawnCool[arena] = Math.max(40, 130 - r * 10) + Math.floor(rand() * 40);
+}
+
+/** Pacifism's next lot: gates topped up, then a swarm of chasers (drifters, early on) along one or two walls. */
+function pacifistWave(s: ShapestormState, arena: number, rand: () => number) {
+  const r = rank(s);
+  const gates = s.foes.filter((f) => f.kind === "gate" && f.arena === arena).length;
+  for (let i = gates; i < Math.min(8, 3 + Math.floor(r / 2)); i++) {
+    const [x, y] = clearSpot(s, rand, 1400, arena);
+    add(s, "gate", clamp(x, 700, W - 700), clamp(y, 700, H - 700), arena);
+    const gate = s.foes[s.foes.length - 1];
+    if (gate?.kind === "gate") gate.a = Math.floor(rand() * 18000);
+  }
+  const count = Math.min(30, 4 + 2 * r + Math.floor(rand() * 3));
+  const walls = r >= 2 && rand() < 0.5 ? 2 : 1;
+  // Along the wall furthest from the ships first, so there's room to get to a gate.
+  const live = s.pilots.filter((p, seat) => flying(p) && arenaOf(s, seat) === arena);
+  const mx = live.length ? live.reduce((n, p) => n + p.x, 0) / live.length : W / 2;
+  const my = live.length ? live.reduce((n, p) => n + p.y, 0) / live.length : H / 2;
+  const gaps = [my, W - mx, H - my, mx];
+  const far = gaps.indexOf(Math.max(...gaps));
+  const first = rand() < 0.7 ? far : Math.floor(rand() * 4);
+  for (let w = 0; w < walls; w++) {
+    const wall = (first + w * 2) % 4;
+    for (let i = 0; i < Math.ceil(count / walls); i++) {
+      const along = 400 + Math.floor(((W - 800) * (i + 0.5)) / Math.ceil(count / walls));
+      const [x, y] = wall === 0 ? [along, 300] : wall === 1 ? [W - 300, along] : wall === 2 ? [along, H - 300] : [300, along];
+      add(s, r < 1 && i % 3 === 0 ? "drifter" : "chaser", x, y, arena);
+    }
+  }
+  s.spawnCool[arena] = Math.max(140, 320 - r * 15) + Math.floor(rand() * 60);
+}
+
+/** A gate's two posts. */
+function posts(f: Foe): [number, number, number, number] {
+  const [dx, dy] = direction(f.a);
+  return [f.x + rnd(dx * SHAPESTORM_GATE_HALF), f.y + rnd(dy * SHAPESTORM_GATE_HALF), f.x - rnd(dx * SHAPESTORM_GATE_HALF), f.y - rnd(dy * SHAPESTORM_GATE_HALF)];
+}
+
+/** How far a point is from a gate's beam (Infinity beyond its posts), in field units. */
+function offBeam(f: Foe, x: number, y: number): number {
+  const [dx, dy] = direction(f.a);
+  const along = (x - f.x) * dx + (y - f.y) * dy;
+  if (Math.abs(along) > SHAPESTORM_GATE_HALF - GATE_POST - 30) return Infinity;
+  return Math.abs((x - f.x) * -dy + (y - f.y) * dx);
+}
+
+/** A gate set off: everything round it goes, for its points and its shards. */
+function blowGate(s: ShapestormState, gate: Foe, seat: number) {
+  gate.hp = 0;
+  const p = s.pilots[seat]!;
+  let caught = 0;
+  for (const f of s.foes)
+    if (f.hp > 0 && f.kind !== "gate" && f.warp === 0 && f.arena === gate.arena && (f.x - gate.x) * (f.x - gate.x) + (f.y - gate.y) * (f.y - gate.y) < SHAPESTORM_GATE_BLAST * SHAPESTORM_GATE_BLAST) {
+      kill(s, f, seat);
+      caught++;
+    }
+  say(s, "gate", gate.x, gate.y, { seat, amount: caught, tone: FOES.gate.tone, ...(caught > 0 ? { text: `${caught} caught` } : {}) }, gate.arena);
+  void p;
 }
 
 function dropShards(s: ShapestormState, x: number, y: number, count: number, arena: number) {
@@ -503,6 +577,18 @@ function moveFoe(s: ShapestormState, f: Foe) {
   const target = nearestPilot(s, f.x, f.y, f.arena);
   const rand = nextRandom(s);
   switch (f.kind) {
+    case "gate": {
+      // A gate drifts slowly about, turning as it goes, and turns back off the walls.
+      if (f.t === 1 || f.t % 120 === 0) {
+        const [dx, dy] = direction(Math.floor(rand() * 36000));
+        f.vx = rnd(dx * 6);
+        f.vy = rnd(dy * 6);
+      }
+      if (f.x < 700 || f.x > W - 700) f.vx = f.x < 700 ? Math.abs(f.vx) : -Math.abs(f.vx);
+      if (f.y < 700 || f.y > H - 700) f.vy = f.y < 700 ? Math.abs(f.vy) : -Math.abs(f.vy);
+      f.a = (f.a + 30) % 36000;
+      break;
+    }
     case "drifter": {
       if (f.t % 40 === 1) f.a = (f.a + Math.floor(rand() * 9000) - 4500 + 36000) % 36000;
       const [dx, dy] = direction(f.a);
@@ -718,7 +804,7 @@ function loseShip(s: ShapestormState, seat: number) {
   const arena = arenaOf(s, seat);
   say(s, "down", p.x, p.y, { seat, tone: TONES[seat % TONES.length]! }, arena);
   // Everything near where it went down goes with it, so the next ship isn't straight back into it.
-  for (const f of s.foes) if (f.hp > 0 && f.arena === arena && f.kind !== "boss" && (f.x - p.x) * (f.x - p.x) + (f.y - p.y) * (f.y - p.y) < 2200 * 2200) f.hp = 0;
+  for (const f of s.foes) if (f.hp > 0 && f.arena === arena && f.kind !== "boss" && f.kind !== "gate" && (f.x - p.x) * (f.x - p.x) + (f.y - p.y) * (f.y - p.y) < 2200 * 2200) f.hp = 0;
   if (p.lives <= 0) {
     p.out = true;
     p.outAt = s.tick;
@@ -736,7 +822,7 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
     s.banner = { text: `Level ${level}`, until: s.tick + RATE * 2 };
     say(s, "level", W / 2, H / 2, { amount: level });
     // Every fifth level, a boss in every arena someone's flying in: tougher each time, and for a crew.
-    if (level % SHAPESTORM_BOSS_EVERY === 0)
+    if (level % SHAPESTORM_BOSS_EVERY === 0 && !s.rules.pacifism)
       for (let arena = 0; arena < arenas(s); arena++) {
         // Everyone still in it counts, a ship lost a moment ago included.
         const crew = s.pilots.filter((p, seat) => !p.out && arenaOf(s, seat) === arena).length;
@@ -768,9 +854,11 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
     const arena = arenaOf(s, seat);
     p.x = clamp(p.x + input.dx, SHIP_R, W - SHIP_R);
     p.y = clamp(p.y + input.dy, SHIP_R, H - SHIP_R);
-    if (input.aim >= 0) p.facing = input.aim;
+    if (input.aim >= 0 && !s.rules.pacifism) p.facing = input.aim;
+    // No guns: the ship points the way it flies.
+    else if (s.rules.pacifism && (input.dx || input.dy)) p.facing = bearing(0, 0, input.dx, input.dy);
     if (p.cool > 0) p.cool--;
-    if (input.aim >= 0 && p.cool === 0) {
+    if (input.aim >= 0 && p.cool === 0 && !s.rules.pacifism) {
       const boost = p.boost && p.boost.until > s.tick ? p.boost.kind : null;
       p.cool = boost === "rapid" ? 2 : FIRE_EVERY;
       // More guns with the score: two side by side at 15,000, a spread of three at 60,000; and the spread power-up adds two wide.
@@ -797,7 +885,7 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
       for (const f of s.foes)
         if (f.hp > 0 && f.arena === arena) {
           if (f.kind === "boss") f.hp = Math.max(1, f.hp - 12);
-          else f.hp = 0;
+          else if (f.kind !== "gate") f.hp = 0;
         }
       say(s, "bomb", p.x, p.y, { seat }, arena);
     }
@@ -861,11 +949,20 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
     const arena = arenaOf(s, seat);
     // With the shield power-up, shapes break against the ship (all but a boss, and a snake's tail), for their points.
     if (p.boost?.kind === "shield" && p.boost.until > s.tick) {
-      for (const f of s.foes) if (f.hp > 0 && f.warp === 0 && f.arena === arena && f.kind !== "boss" && touching(p.x, p.y, SHIP_R + 60, f.x, f.y, f.r)) kill(s, f, f.kind === "bolt" ? null : seat);
+      for (const f of s.foes) if (f.hp > 0 && f.warp === 0 && f.arena === arena && f.kind !== "boss" && f.kind !== "gate" && touching(p.x, p.y, SHIP_R + 60, f.x, f.y, f.r)) kill(s, f, f.kind === "bolt" ? null : seat);
       return;
     }
+    // Pacifism: through a gate's beam sets it off; its posts are as deadly as any shape.
+    if (s.rules.pacifism)
+      for (const f of s.foes)
+        if (f.kind === "gate" && f.hp > 0 && f.warp === 0 && f.arena === arena && offBeam(f, p.x, p.y) < GATE_BEAM) blowGate(s, f, seat);
     if (p.ghost > 0) return;
-    const hit = s.foes.some((f) => f.hp > 0 && f.warp === 0 && f.arena === arena && (touching(p.x, p.y, SHIP_R - 40, f.x, f.y, rnd(f.r * 0.8)) || (!!f.tail && f.tail.some((_, i) => i % 2 === 0 && touching(p.x, p.y, SHIP_R - 40, f.tail![i]!, f.tail![i + 1]!, 100)))));
+    const onPost = s.foes.some((f) => {
+      if (f.kind !== "gate" || f.hp <= 0 || f.warp > 0 || f.arena !== arena) return false;
+      const [ax, ay, bx, by] = posts(f);
+      return touching(p.x, p.y, SHIP_R - 40, ax, ay, GATE_POST) || touching(p.x, p.y, SHIP_R - 40, bx, by, GATE_POST);
+    });
+    const hit = onPost || s.foes.some((f) => f.hp > 0 && f.warp === 0 && f.arena === arena && f.kind !== "gate" && (touching(p.x, p.y, SHIP_R - 40, f.x, f.y, rnd(f.r * 0.8)) || (!!f.tail && f.tail.some((_, i) => i % 2 === 0 && touching(p.x, p.y, SHIP_R - 40, f.tail![i]!, f.tail![i + 1]!, 100)))));
     if (hit) loseShip(s, seat);
   });
   s.foes = s.foes.filter((f) => f.hp > 0);
@@ -901,7 +998,7 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
   s.shards = s.shards.filter((shard) => shard.life > 0);
 
   // Power-ups: now and then one drifts into an arena someone's flying in; fly over it to take it.
-  if (--s.powerCool <= 0) {
+  if (!s.rules.pacifism && --s.powerCool <= 0) {
     const rand = nextRandom(s);
     s.powerCool = RATE * (22 + Math.floor(rand() * 18));
     for (let arena = 0; arena < arenas(s); arena++) {
@@ -986,10 +1083,11 @@ function view(s: ShapestormState): ArcadeView {
       y: f.y,
       r: f.r,
       tone: FOES[f.kind].tone,
-      angle: f.kind === "spinner" || f.kind === "drifter" || f.kind === "guard" || f.kind === "snake" || f.kind === "layer" ? f.a : (f.kind === "invader" || f.kind === "bolt") && (f.vx || f.vy) ? headingOf(f.vx, f.vy) : (f.t * 150) % 36000,
+      angle: f.kind === "spinner" || f.kind === "drifter" || f.kind === "guard" || f.kind === "snake" || f.kind === "layer" || f.kind === "gate" ? f.a : (f.kind === "invader" || f.kind === "bolt") && (f.vx || f.vy) ? headingOf(f.vx, f.vy) : (f.t * 150) % 36000,
       // A boss's shell, open or closed; its health.
       ...(f.kind === "boss" ? { mark: f.t % (BOSS_CLOSED + BOSS_OPEN) < BOSS_CLOSED ? "closed" : "open", health: Math.max(0, rnd((f.hp * 1000) / Math.max(1, f.max))) } : {}),
       ...(f.warp > 0 ? { ghost: true } : {}),
+      ...(f.kind === "gate" ? { range: SHAPESTORM_GATE_HALF } : {}),
       ...(f.kind === "well" ? { range: SHAPESTORM_WELL_REACH, health: Math.max(0, rnd((f.hp * 1000) / Math.max(1, f.max))) } : {}),
     });
   // A snake's tail, piece by piece, its own things after the head.
@@ -1051,7 +1149,7 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
   let danger = Infinity;
   const arena = arenaOf(s, seat);
   for (const f of s.foes) {
-    if (f.arena !== arena) continue;
+    if (f.arena !== arena || f.kind === "gate") continue;
     const dx = p.x - f.x;
     const dy = p.y - f.y;
     const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
@@ -1078,7 +1176,8 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
       my += (dy / d) * 1.5;
     }
     const near = f.r + 900 + 600 * skill;
-    if (d < near) {
+    // Without guns, the look ahead below keeps the ship clear; running from everything only herds it into a corner.
+    if (d < near && !s.rules.pacifism) {
       const push = ((near - d) / near) * (f.warp > 0 ? 0.5 : 2);
       mx += (dx / d) * push;
       my += (dy / d) * push;
@@ -1099,7 +1198,7 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
       my += (dy / d) * 0.3;
     }
     let guarded = false;
-    for (const f of s.foes) if (f.arena === arena && f.warp === 0 && f.kind !== "well" && (f.x - shard.x) * (f.x - shard.x) + (f.y - shard.y) * (f.y - shard.y) < (f.r + 500) * (f.r + 500)) guarded = true;
+    for (const f of s.foes) if (f.arena === arena && f.warp === 0 && f.kind !== "well" && f.kind !== "gate" && (f.x - shard.x) * (f.x - shard.x) + (f.y - shard.y) * (f.y - shard.y) < (f.r + 500) * (f.r + 500)) guarded = true;
     if (guarded) continue;
     let crowd = 1;
     for (const o of s.shards) if (o !== shard && o.arena === arena && Math.abs(o.x - shard.x) < 600 && Math.abs(o.y - shard.y) < 600) crowd++;
@@ -1134,6 +1233,58 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
       my += (dy / d) * (0.8 + skill);
     }
   }
+  // Pacifism: the gates. Head for the middle of the one that will take most with it, coming at it
+  // square on (through, not along, the beam), and keep clear of every post.
+  if (s.rules.pacifism) {
+    let gate: Foe | null = null;
+    let gateWorth = 0;
+    for (const g of s.foes) {
+      if (g.kind !== "gate" || g.arena !== arena || g.warp > 0) continue;
+      let caught = 0;
+      for (const f of s.foes) if (f.kind !== "gate" && f.arena === arena && f.warp === 0 && Math.abs(f.x - g.x) < SHAPESTORM_GATE_BLAST && Math.abs(f.y - g.y) < SHAPESTORM_GATE_BLAST) caught++;
+      const d = Math.sqrt((g.x - p.x) * (g.x - p.x) + (g.y - p.y) * (g.y - p.y));
+      const worth = (1 + caught * (0.5 + skill)) / (d + 800);
+      if (worth > gateWorth) {
+        gateWorth = worth;
+        gate = g;
+      }
+      const [ax, ay, bx, by] = posts(g);
+      for (const [px, py] of [[ax, ay], [bx, by]] as const) {
+        const ox = p.x - px;
+        const oy = p.y - py;
+        const od = Math.max(1, Math.sqrt(ox * ox + oy * oy));
+        if (od < 600) {
+          mx += (ox / od) * ((600 - od) / 600) * 9;
+          my += (oy / od) * ((600 - od) / 600) * 9;
+        }
+      }
+    }
+    if (gate) {
+      // Aim for a spot a little way out on this side of the beam, square to it; once there, straight through.
+      const [ux, uy] = direction(gate.a);
+      const side = (p.x - gate.x) * -uy + (p.y - gate.y) * ux;
+      const sign = side >= 0 ? 1 : -1;
+      const across = Math.abs(side);
+      const along = (p.x - gate.x) * ux + (p.y - gate.y) * uy;
+      const lined = Math.abs(along) < SHAPESTORM_GATE_HALF - 220 && across < 1000;
+      const tx = lined ? gate.x + uy * sign * 500 : gate.x - uy * sign * 800;
+      const ty = lined ? gate.y - ux * sign * 500 : gate.y + ux * sign * 800;
+      const dx = tx - p.x;
+      const dy = ty - p.y;
+      const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+      const keen = 1.5 + 2 * skill;
+      mx += (dx / d) * keen;
+      my += (dy / d) * keen;
+      mx -= (W / 2 - p.x) * 0.002;
+      my -= (H / 2 - p.y) * 0.002;
+    }
+    // With no guns, a wall is a trap: keep off them.
+    const wall = 1500;
+    if (p.x < wall) mx += ((wall - p.x) / wall) * 4;
+    if (p.x > W - wall) mx -= ((p.x - (W - wall)) / wall) * 4;
+    if (p.y < wall) my += ((wall - p.y) / wall) * 4;
+    if (p.y > H - wall) my -= ((p.y - (H - wall)) / wall) * 4;
+  }
   // Not on top of a crewmate: spread out and cover more of the arena.
   for (const [other, o] of s.pilots.entries()) {
     if (o === p || !flying(o) || arenaOf(s, other) !== arena) continue;
@@ -1162,10 +1313,46 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
     my += rand() * 2 - 1;
   }
   const len = Math.sqrt(mx * mx + my * my);
-  const dx = len > 0.05 ? rnd((mx / len) * SHAPESTORM_SPEED) : 0;
-  const dy = len > 0.05 ? rnd((my / len) * SHAPESTORM_SPEED) : 0;
+  let dx = len > 0.05 ? rnd((mx / len) * SHAPESTORM_SPEED) : 0;
+  let dy = len > 0.05 ? rnd((my / len) * SHAPESTORM_SPEED) : 0;
+  // Without guns there's no shooting the way clear, so look ahead: of sixteen ways to fly, the one
+  // nearest where it wants to go that doesn't run into anything over the next half second.
+  if (s.rules.pacifism && len > 0.05) {
+    let bestScore = -Infinity;
+    for (let k = 0; k < 16; k++) {
+      const [ux, uy] = direction(k * 2250);
+      let risk = 0;
+      for (const h of [6, 14, 24, 36]) {
+        const sx = clamp(p.x + ux * SHAPESTORM_SPEED * h, SHIP_R, W - SHIP_R);
+        const sy = clamp(p.y + uy * SHAPESTORM_SPEED * h, SHIP_R, H - SHIP_R);
+        for (const f of s.foes) {
+          if (f.arena !== arena || f.warp > h) continue;
+          if (f.kind === "gate") {
+            const [ax, ay, bx, by] = posts(f);
+            for (const [px, py] of [[ax, ay], [bx, by]] as const) {
+              const clear = Math.sqrt((sx - px) * (sx - px) + (sy - py) * (sy - py)) - GATE_POST - SHIP_R;
+              if (clear < 200) risk += (200 - clear) * (200 - clear) * (30 / h);
+            }
+            continue;
+          }
+          const fx = f.x + f.vx * h;
+          const fy = f.y + f.vy * h;
+          const clear = Math.sqrt((sx - fx) * (sx - fx) + (sy - fy) * (sy - fy)) - f.r - SHIP_R;
+          if (clear < 300) risk += (300 - clear) * (300 - clear) * (30 / h);
+        }
+        const edge = Math.min(sx, sy, W - sx, H - sy);
+        if (edge < 700) risk += (700 - edge) * (700 - edge) * 0.15;
+      }
+      const score = ((ux * mx + uy * my) / len) * 40_000 * (0.5 + skill) - risk;
+      if (score > bestScore) {
+        bestScore = score;
+        dx = rnd(ux * SHAPESTORM_SPEED);
+        dy = rnd(uy * SHAPESTORM_SPEED);
+      }
+    }
+  }
   let aim: number = SHAPESTORM_NO_AIM;
-  if (target) {
+  if (target && !s.rules.pacifism) {
     // Where it will be by the time a shot gets there, more or less.
     const lead = Math.min(20, rnd(targetD / SHOT_SPEED));
     const tx = target.x + target.vx * lead;
@@ -1211,11 +1398,14 @@ function normalize(rules: unknown): ShapestormRules {
     id: typeof given.id === "string" ? given.id : preset.id,
     name: typeof given.name === "string" && given.name ? given.name : preset.name,
     lives: number(given.lives, preset.lives, 1, MAX_LIVES),
-    bombs: number(given.bombs, preset.bombs, 0, MAX_BOMBS),
+    // No bombs in Pacifism.
+    bombs: (typeof given.pacifism === "boolean" ? given.pacifism : preset.pacifism) ? 0 : number(given.bombs, preset.bombs, 0, MAX_BOMBS),
     pace: number(given.pace, preset.pace, 60, 150),
     overflow: typeof given.overflow === "boolean" ? given.overflow : preset.overflow,
     together: typeof given.together === "boolean" ? given.together : preset.together,
     extras: typeof given.extras === "boolean" ? given.extras : preset.extras,
+    pacifism: typeof given.pacifism === "boolean" ? given.pacifism : preset.pacifism,
+    ...(isBulwarkDay(given.day) ? { day: given.day } : {}),
   };
 }
 
@@ -1235,6 +1425,7 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
     { key: "pace", label: "Pace", kind: "choice", options: [[80, "Gentle"], [100, "Normal"], [125, "Frantic"], [150, "Wild"]] },
     { key: "overflow", label: "Overflow", hint: "Versus: an arena each, and every dozen you bring down sends invaders to everyone else. Last one flying wins", kind: "toggle" },
     { key: "together", label: "Fly together", hint: "With a crew: one multiplier for everyone, and a pilot out of ships comes back if a crewmate stays beside the wreck", kind: "toggle" },
+    { key: "pacifism", label: "Pacifism", hint: "No guns and no bombs: fly through gates to blow up the shapes round them", kind: "toggle" },
     { key: "extras", label: "Extras", hint: "Extra ships and bombs with the score, each further off than the last", kind: "toggle" },
   ],
   normalize,
@@ -1246,7 +1437,17 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
     return problems;
   },
   describe(rules) {
+    if (rules.pacifism)
+      return [
+        ...(rules.day ? [`The daily run for ${rules.day}: the same shapes for everyone who plays it today.`] : []),
+        `Pacifism: no guns and no bombs. Each pilot has ${rules.lives === 1 ? "one ship" : `${rules.lives} ships`}.`,
+        "Gates drift about the arena. Fly through one's beam and it blows up every shape round it, for their points; touch one of its posts and that ship's gone.",
+        "Every shape a gate takes leaves a shard; each shard puts your multiplier up one, to ×99.",
+        `Swarms come in along the walls, bigger every ${SHAPESTORM_LEVEL_SECONDS} seconds.`,
+        ...(rules.overflow ? [`Overflow: everyone has an arena of their own. Every ${SHAPESTORM_OVERFLOW_EVERY} shapes you take sends a pack of invaders into everyone else's. Last one flying wins.`] : []),
+      ];
     return [
+      ...(rules.day ? [`The daily run for ${rules.day}: the same shapes for everyone who plays it today.`] : []),
       `Each pilot has ${rules.lives === 1 ? "one ship" : `${rules.lives} ships`} and ${rules.bombs === 1 ? "one bomb" : `${rules.bombs} bombs`}.`,
       rules.pace === 100 ? "The shapes move at their usual pace." : `The shapes move at ${rules.pace}% of their usual pace.`,
       `A new level every ${SHAPESTORM_LEVEL_SECONDS} seconds: more shapes, and quicker.`,
@@ -1264,6 +1465,7 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
     "On a touch screen, the left thumb moves and the right thumb aims and fires.",
     "Press Space, X or B for a bomb: it clears the arena, for no points.",
     "Fly over shards to pick them up: each one puts your multiplier up. Fly over a power-up to take it.",
+    "In Pacifism there are no guns: fly through a gate's beam, between its posts, to set it off.",
   ],
   rate: RATE,
   newGame(rules, seats, seed) {
@@ -1271,7 +1473,8 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
     return {
       rules,
       seats: count,
-      rng: seed >>> 0,
+      // The daily run is the day's, whatever seed it is given.
+      rng: (rules.day && isBulwarkDay(rules.day) ? bulwarkDailySeed(`shapestorm:${rules.day}`) : seed) >>> 0,
       tick: 0,
       phase: "play",
       pilots: Array.from({ length: count }, (_, seat) => {
