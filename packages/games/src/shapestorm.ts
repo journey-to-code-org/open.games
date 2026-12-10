@@ -715,7 +715,7 @@ function view(s: ShapestormState): ArcadeView {
       y: f.y,
       r: f.r,
       tone: FOES[f.kind].tone,
-      angle: f.kind === "spinner" || f.kind === "drifter" ? f.a : (f.t * 150) % 36000,
+      angle: f.kind === "spinner" || f.kind === "drifter" ? f.a : f.kind === "invader" && (f.vx || f.vy) ? headingOf(f.vx, f.vy) : (f.t * 150) % 36000,
       ...(f.warp > 0 ? { ghost: true } : {}),
       ...(f.kind === "well" ? { range: SHAPESTORM_WELL_REACH, health: Math.max(0, rnd((f.hp * 1000) / Math.max(1, f.max))) } : {}),
     });
