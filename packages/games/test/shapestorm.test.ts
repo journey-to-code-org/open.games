@@ -2,7 +2,7 @@
 // ship halves it, a splitter breaks into spinners, a well pulls and swallows and bursts, a bomb
 // clears the arena for nothing, more guns come with the score, and the levels come with time.
 import { describe, expect, it } from "vitest";
-import { SHAPESTORM_FIELD, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_RESCUE_TICKS, SHAPESTORM_SPEED, shapestorm, type ShapestormInput, type ShapestormState } from "../src/index.js";
+import { SHAPESTORM_ARENA_GAP, SHAPESTORM_FIELD, SHAPESTORM_OVERFLOW_EVERY, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_RESCUE_TICKS, SHAPESTORM_SPEED, shapestorm, type ShapestormInput, type ShapestormState } from "../src/index.js";
 
 const STANDARD = SHAPESTORM_PRESETS[0]!;
 const still: ShapestormInput = { dx: 0, dy: 0, aim: SHAPESTORM_NO_AIM, bomb: false };
@@ -11,14 +11,14 @@ const aim = (angle: number): ShapestormInput => ({ ...still, aim: angle });
 /** A game with nothing coming in for a long while, and the ship in the middle and hurtable. */
 function quiet(seats = 1): ShapestormState {
   const s = shapestorm.newGame(STANDARD, seats, 1);
-  s.spawnCool = 1e9;
+  s.spawnCool = s.spawnCool.map(() => 1e9);
   for (const p of s.pilots) p.ghost = 0;
   return s;
 }
 function shape(s: ShapestormState, kind: "drifter" | "chaser" | "dodger" | "splitter" | "spinner" | "well", x: number, y: number) {
   const hp = kind === "splitter" ? 2 : kind === "well" ? 14 : 1;
   const r = { drifter: 170, chaser: 180, dodger: 190, splitter: 230, spinner: 110, well: 300 }[kind];
-  s.foes.push({ id: s.nextId++, kind, x, y, vx: 0, vy: 0, r, hp, max: hp, worth: kind === "well" ? 1000 : 50, t: 0, warp: 0, a: 0 });
+  s.foes.push({ id: s.nextId++, kind, arena: 0, x, y, vx: 0, vy: 0, r, hp, max: hp, worth: kind === "well" ? 1000 : 50, t: 0, warp: 0, a: 0 });
   return s.foes[s.foes.length - 1]!;
 }
 const kinds = (s: ShapestormState) => s.events.map((e) => e.kind);
@@ -144,7 +144,7 @@ describe("Shapestorm", () => {
   it("shares one multiplier in a crew flying together, and halves it for everyone when a ship is lost", () => {
     const s = quiet(2);
     const [a, b] = s.pilots;
-    s.shards.push({ id: s.nextId++, x: a!.x, y: a!.y, vx: 0, vy: 0, life: 100 });
+    s.shards.push({ id: s.nextId++, arena: 0, x: a!.x, y: a!.y, vx: 0, vy: 0, life: 100 });
     shapestorm.step(s, [still, still]);
     expect(s.teamMult).toBe(2);
     expect(shapestorm.view(s).pilots.map((p) => p.stats[0]!.value)).toEqual([2, 2]);
@@ -154,8 +154,8 @@ describe("Shapestorm", () => {
     expect(s.teamMult).toBe(5);
     // Not together: each their own.
     const apart = shapestorm.newGame({ ...STANDARD, together: false }, 2, 1);
-    apart.spawnCool = 1e9;
-    apart.shards.push({ id: apart.nextId++, x: apart.pilots[0]!.x, y: apart.pilots[0]!.y, vx: 0, vy: 0, life: 100 });
+    apart.spawnCool = apart.spawnCool.map(() => 1e9);
+    apart.shards.push({ id: apart.nextId++, arena: 0, x: apart.pilots[0]!.x, y: apart.pilots[0]!.y, vx: 0, vy: 0, life: 100 });
     shapestorm.step(apart, [still, still]);
     expect(apart.pilots.map((p) => p.mult)).toEqual([2, 1]);
   });
@@ -179,5 +179,38 @@ describe("Shapestorm", () => {
     // Alone, or not together, out is out.
     const apart = shapestorm.newGame({ ...STANDARD, together: false }, 2, 1);
     expect(shapestorm.view(apart).things.some((t) => t.kind === "wreck")).toBe(false);
+  });
+
+  it("gives everyone an arena of their own in Overflow, and sends invaders to the others", () => {
+    const OVERFLOW = SHAPESTORM_PRESETS.find((p) => p.overflow)!;
+    const s = shapestorm.newGame(OVERFLOW, 3, 1);
+    s.spawnCool = s.spawnCool.map(() => 1e9);
+    for (const p of s.pilots) p.ghost = 0;
+    expect(s.pilots.every((p) => p.x === SHAPESTORM_FIELD.width / 2)).toBe(true);
+    expect(shapestorm.view(s).field.width).toBe(3 * SHAPESTORM_FIELD.width + 2 * SHAPESTORM_ARENA_GAP);
+    // A ship is laid out in its own arena.
+    expect(shapestorm.view(s).things.find((t) => t.kind === "ship" && t.seat === 2)!.x).toBe(2 * (SHAPESTORM_FIELD.width + SHAPESTORM_ARENA_GAP) + SHAPESTORM_FIELD.width / 2);
+    // Seat 0 brings down a dozen; seats 1 and 2 each get a pack.
+    s.pilots[0]!.pressure = SHAPESTORM_OVERFLOW_EVERY - 1;
+    s.foes.push({ id: s.nextId++, kind: "drifter", arena: 0, x: 3600, y: 3000, vx: 0, vy: 0, r: 170, hp: 1, max: 1, worth: 25, t: 2, warp: 0, a: 0 });
+    for (let i = 0; i < 20 && !kinds(s).includes("sent"); i++) shapestorm.step(s, [aim(0), still, still]);
+    expect(kinds(s)).toContain("sent");
+    expect(s.foes.filter((f) => f.kind === "invader" && f.arena === 1).length).toBeGreaterThan(2);
+    expect(s.foes.filter((f) => f.kind === "invader" && f.arena === 2).length).toBeGreaterThan(2);
+    expect(s.foes.some((f) => f.kind === "invader" && f.arena === 0)).toBe(false);
+  });
+
+  it("ends Overflow with the last one flying, who comes first", () => {
+    const OVERFLOW = SHAPESTORM_PRESETS.find((p) => p.overflow)!;
+    const s = shapestorm.newGame(OVERFLOW, 2, 1);
+    s.spawnCool = s.spawnCool.map(() => 1e9);
+    for (const p of s.pilots) p.ghost = 0;
+    s.pilots[1]!.score = 999_999;
+    s.pilots[1]!.lives = 1;
+    s.foes.push({ id: s.nextId++, kind: "chaser", arena: 1, x: 3000, y: 3000, vx: 0, vy: 0, r: 180, hp: 1, max: 1, worth: 50, t: 0, warp: 0, a: 0 });
+    shapestorm.step(s, [still, still]);
+    expect(shapestorm.summary(s).over).toBe(true);
+    expect(kinds(s)).toContain("won");
+    expect(shapestorm.summary(s).order).toEqual([0, 1]);
   });
 });

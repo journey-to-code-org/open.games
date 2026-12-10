@@ -4,6 +4,10 @@
 // One to four ships share the arena. Flying together (the default), a crew shares one multiplier,
 // and a pilot whose last ship is gone leaves a wreck a crewmate can bring back by staying beside it.
 //
+// Overflow is the other way to play with others: each pilot has an arena of their own, side by side,
+// and every dozen shapes you bring down sends a pack of invaders into everyone else's. Last one
+// flying wins.
+//
 // The shapes:
 //   - Drifter: wanders, and bounces off the walls. Harmless unless you fly into it.
 //   - Chaser: comes straight for the nearest ship, quicker the longer the game goes.
@@ -33,7 +37,7 @@ export const SHAPESTORM_SPEED = 50;
 /** No aim: the guns are quiet. */
 export const SHAPESTORM_NO_AIM = -1;
 /** The shapes. */
-export const SHAPESTORM_SHAPES = ["drifter", "chaser", "dodger", "splitter", "spinner", "well"] as const;
+export const SHAPESTORM_SHAPES = ["drifter", "chaser", "dodger", "splitter", "spinner", "well", "invader"] as const;
 export type ShapestormShape = (typeof SHAPESTORM_SHAPES)[number];
 /** How far a well pulls. */
 export const SHAPESTORM_WELL_REACH = 2400;
@@ -62,6 +66,10 @@ const MAX_BOMBS = 6;
 /** How close a crewmate has to stay to a wreck, and for how long, to bring its pilot back. */
 export const SHAPESTORM_RESCUE_REACH = 600;
 export const SHAPESTORM_RESCUE_TICKS = 150;
+/** Overflow: the gap between one pilot's arena and the next, in field units, as the view lays them out. */
+export const SHAPESTORM_ARENA_GAP = 600;
+/** Overflow: shapes brought down (a well counts five) for each pack of invaders sent to everyone else. */
+export const SHAPESTORM_OVERFLOW_EVERY = 12;
 /** Shapes swallowed by a well before it bursts. */
 const WELL_BURST = 12;
 
@@ -72,6 +80,8 @@ export interface ShapestormRules extends BaseRules {
   bombs: number;
   /** How fast the shapes move, as a percentage. */
   pace: number;
+  /** Overflow: an arena each, and what you bring down sends invaders to everyone else. Last one flying wins. */
+  overflow: boolean;
   /** A crew flies together: one multiplier for everyone, and a pilot out of ships can be brought back by a crewmate. Alone, it changes nothing. */
   together: boolean;
   /** Extra ships and bombs with the score: a ship at 100,000, 250,000 and on, each two and a half times the last; a bomb at 150,000, then three times the last each time. */
@@ -79,10 +89,11 @@ export interface ShapestormRules extends BaseRules {
 }
 
 export const SHAPESTORM_PRESETS: ShapestormRules[] = [
-  { id: "standard", name: "Standard", lives: 3, bombs: 3, pace: 100, together: true, extras: true },
-  { id: "gentle", name: "Gentle", lives: 5, bombs: 5, pace: 80, together: true, extras: true },
-  { id: "frantic", name: "Frantic", lives: 3, bombs: 2, pace: 125, together: true, extras: true },
-  { id: "onelife", name: "One life", lives: 1, bombs: 3, pace: 100, together: true, extras: false },
+  { id: "standard", name: "Standard", lives: 3, bombs: 3, pace: 100, overflow: false, together: true, extras: true },
+  { id: "gentle", name: "Gentle", lives: 5, bombs: 5, pace: 80, overflow: false, together: true, extras: true },
+  { id: "frantic", name: "Frantic", lives: 3, bombs: 2, pace: 125, overflow: false, together: true, extras: true },
+  { id: "onelife", name: "One life", lives: 1, bombs: 3, pace: 100, overflow: false, together: true, extras: false },
+  { id: "overflow", name: "Overflow", lives: 3, bombs: 2, pace: 100, overflow: true, together: false, extras: true },
 ];
 
 /** What a pilot's controls are doing during a tick. */
@@ -118,11 +129,16 @@ interface Pilot {
   nextBomb: number;
   /** Out of ships, flying together: how long a crewmate has stayed beside the wreck. */
   rescue: number;
+  /** Overflow: shapes brought down towards the next pack sent to everyone else. */
+  pressure: number;
+  /** The tick the last ship went, or 0 while still flying (Overflow's order: the last out wins). */
+  outAt: number;
 }
 
 interface Shot {
   id: number;
   seat: number;
+  arena: number;
   x: number;
   y: number;
   vx: number;
@@ -133,6 +149,8 @@ interface Shot {
 interface Foe {
   id: number;
   kind: ShapestormShape;
+  /** Whose arena it's in (always 0 unless it's Overflow). */
+  arena: number;
   x: number;
   y: number;
   vx: number;
@@ -151,6 +169,7 @@ interface Foe {
 
 interface Shard {
   id: number;
+  arena: number;
   x: number;
   y: number;
   vx: number;
@@ -169,8 +188,8 @@ export interface ShapestormState {
   foes: Foe[];
   shards: Shard[];
   nextId: number;
-  /** Ticks until the next lot of shapes warps in. */
-  spawnCool: number;
+  /** Ticks until the next lot of shapes warps into each arena. */
+  spawnCool: number[];
   /** The level reached, from 1. */
   level: number;
   /** The crew's multiplier, flying together. */
@@ -208,6 +227,7 @@ const FOES: Record<ShapestormShape, { r: number; hp: number; worth: number; tone
   chaser: { r: 180, hp: 1, worth: 50, tone: "blue" },
   dodger: { r: 190, hp: 1, worth: 100, tone: "green" },
   splitter: { r: 230, hp: 2, worth: 100, tone: "pink" },
+  invader: { r: 170, hp: 1, worth: 75, tone: "orange" },
   spinner: { r: 110, hp: 1, worth: 50, tone: "pink" },
   well: { r: 300, hp: 14, worth: 1000, tone: "red" },
 };
@@ -218,19 +238,25 @@ const speed = (s: ShapestormState, base: number, perLevel: number, most: number)
 const flying = (p: Pilot) => !p.out && p.down === 0;
 const crewScore = (s: ShapestormState) => s.pilots.reduce((sum, p) => sum + p.score, 0);
 /** Flying as a crew: one multiplier, and rescues. */
-const together = (s: ShapestormState) => s.rules.together && s.seats > 1;
+const together = (s: ShapestormState) => s.rules.together && !s.rules.overflow && s.seats > 1;
+/** How many arenas: one, or (Overflow) one a pilot. */
+const arenas = (s: ShapestormState) => (s.rules.overflow ? s.seats : 1);
+const arenaOf = (s: ShapestormState, seat: number) => (s.rules.overflow ? seat : 0);
+/** Where an arena starts across the view's field. */
+const arenaX = (arena: number) => arena * (W + SHAPESTORM_ARENA_GAP);
 const multOf = (s: ShapestormState, p: Pilot) => (together(s) ? s.teamMult : p.mult);
-const startAt = (seat: number, seats: number): [number, number] => (seats === 1 ? [W / 2, H / 2] : [[2000, 2000], [4000, 4000], [4000, 2000], [2000, 4000]][seat] as [number, number]);
+const startAt = (seat: number, seats: number, overflow = false): [number, number] => (seats === 1 || overflow ? [W / 2, H / 2] : [[2000, 2000], [4000, 4000], [4000, 2000], [2000, 4000]][seat] as [number, number]);
 
-function say(s: ShapestormState, kind: string, x: number, y: number, more: Partial<ArcadeEvent> = {}) {
-  s.events.push({ kind, x, y, ...more });
+/** Something for the screen to hear: where it happened in its arena, laid out across the view's field as the things are. */
+function say(s: ShapestormState, kind: string, x: number, y: number, more: Partial<ArcadeEvent> = {}, arena = 0) {
+  s.events.push({ kind, x: x + arenaX(arena), y, ...more });
 }
 
-function nearestPilot(s: ShapestormState, x: number, y: number): Pilot | null {
+function nearestPilot(s: ShapestormState, x: number, y: number, arena: number): Pilot | null {
   let best: Pilot | null = null;
   let bestD = Infinity;
-  for (const p of s.pilots) {
-    if (!flying(p)) continue;
+  for (const [seat, p] of s.pilots.entries()) {
+    if (!flying(p) || arenaOf(s, seat) !== arena) continue;
     const d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
     if (d < bestD) {
       bestD = d;
@@ -240,22 +266,22 @@ function nearestPilot(s: ShapestormState, x: number, y: number): Pilot | null {
   return best;
 }
 
-function add(s: ShapestormState, kind: ShapestormShape, x: number, y: number) {
+function add(s: ShapestormState, kind: ShapestormShape, x: number, y: number, arena: number) {
   if (s.foes.length >= MAX_FOES) return;
   const base = FOES[kind];
   const r = base.r;
-  s.foes.push({ id: s.nextId++, kind, x: clamp(rnd(x), r, W - r), y: clamp(rnd(y), r, H - r), vx: 0, vy: 0, r, hp: base.hp, max: base.hp, worth: base.worth, t: 0, warp: kind === "spinner" ? 0 : WARP_TICKS, a: 0 });
+  s.foes.push({ id: s.nextId++, kind, arena, x: clamp(rnd(x), r, W - r), y: clamp(rnd(y), r, H - r), vx: 0, vy: 0, r, hp: base.hp, max: base.hp, worth: base.worth, t: 0, warp: kind === "spinner" ? 0 : WARP_TICKS, a: 0 });
 }
 
 /** Somewhere at least `gap` from every ship (or as far as can be found). */
-function clearSpot(s: ShapestormState, rand: () => number, gap: number): [number, number] {
+function clearSpot(s: ShapestormState, rand: () => number, gap: number, arena: number): [number, number] {
   let best: [number, number] = [300, 300];
   let bestD = -1;
   for (let i = 0; i < 12; i++) {
     const x = 300 + Math.floor(rand() * (W - 600));
     const y = 300 + Math.floor(rand() * (H - 600));
     let near = Infinity;
-    for (const p of s.pilots) if (flying(p)) near = Math.min(near, Math.sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)));
+    for (const [seat, p] of s.pilots.entries()) if (flying(p) && arenaOf(s, seat) === arena) near = Math.min(near, Math.sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y)));
     if (near >= gap) return [x, y];
     if (near > bestD) {
       bestD = near;
@@ -284,46 +310,46 @@ function pickShape(s: ShapestormState, rand: () => number): ShapestormShape {
 }
 
 /** The next lot: shapes scattered about, a swarm from the corners, a ring round a ship, or a well. */
-function spawnWave(s: ShapestormState) {
+function spawnWave(s: ShapestormState, arena: number) {
   const rand = nextRandom(s);
   const r = rank(s);
   const roll = rand();
-  const wells = s.foes.filter((f) => f.kind === "well").length;
+  const wells = s.foes.filter((f) => f.kind === "well" && f.arena === arena).length;
   if (r >= 1 && wells < Math.min(3, 1 + Math.floor(r / 3)) && roll < 0.12) {
-    const [x, y] = clearSpot(s, rand, 2200);
-    add(s, "well", x, y);
+    const [x, y] = clearSpot(s, rand, 2200, arena);
+    add(s, "well", x, y, arena);
   } else if (r >= 1 && roll < 0.35) {
     // A swarm from every corner at once.
     const kind = rand() < 0.5 ? "chaser" : r >= 2 ? "dodger" : "drifter";
     const each = Math.min(6, 1 + Math.floor(r / 2));
-    for (const [cx, cy] of [[400, 400], [W - 400, 400], [400, H - 400], [W - 400, H - 400]] as const) for (let i = 0; i < each; i++) add(s, kind, cx + (i % 3) * 180, cy + Math.floor(i / 3) * 180);
+    for (const [cx, cy] of [[400, 400], [W - 400, 400], [400, H - 400], [W - 400, H - 400]] as const) for (let i = 0; i < each; i++) add(s, kind, cx + (i % 3) * 180, cy + Math.floor(i / 3) * 180, arena);
   } else if (r >= 2 && roll < 0.5) {
     // A ring round one of the ships: don't stand still.
-    const live = s.pilots.filter(flying);
+    const live = s.pilots.filter((p, seat) => flying(p) && arenaOf(s, seat) === arena);
     const p = live[Math.floor(rand() * live.length)];
     if (p) {
       const count = Math.min(14, 6 + r);
       for (let i = 0; i < count; i++) {
         const [cx, cy] = direction(Math.floor((36000 * i) / count));
-        add(s, "chaser", p.x + rnd(cx * 1700), p.y + rnd(cy * 1700));
+        add(s, "chaser", p.x + rnd(cx * 1700), p.y + rnd(cy * 1700), arena);
       }
     }
   } else {
     const count = Math.min(14, 2 + r + Math.floor(rand() * (2 + r)));
     for (let i = 0; i < count; i++) {
-      const [x, y] = clearSpot(s, rand, 1600);
-      add(s, pickShape(s, rand), x, y);
+      const [x, y] = clearSpot(s, rand, 1600, arena);
+      add(s, pickShape(s, rand), x, y, arena);
     }
   }
-  s.spawnCool = Math.max(45, 160 - r * 14) + Math.floor(rand() * 60);
+  s.spawnCool[arena] = Math.max(45, 160 - r * 14) + Math.floor(rand() * 60);
 }
 
-function dropShards(s: ShapestormState, x: number, y: number, count: number) {
+function dropShards(s: ShapestormState, x: number, y: number, count: number, arena: number) {
   const rand = nextRandom(s);
   for (let i = 0; i < count && s.shards.length < MAX_SHARDS; i++) {
     const [dx, dy] = direction(Math.floor(rand() * 36000));
     const push = count > 1 ? 10 + Math.floor(rand() * 14) : 0;
-    s.shards.push({ id: s.nextId++, x, y, vx: rnd(dx * push), vy: rnd(dy * push), life: SHARD_LIFE });
+    s.shards.push({ id: s.nextId++, arena, x, y, vx: rnd(dx * push), vy: rnd(dy * push), life: SHARD_LIFE });
   }
 }
 
@@ -336,13 +362,31 @@ function kill(s: ShapestormState, f: Foe, seat: number | null) {
     p.score += gained;
     p.kills++;
   }
-  say(s, f.kind === "well" ? "big-boom" : "boom", f.x, f.y, { tone: FOES[f.kind].tone, ...(p && seat !== null ? { seat, amount: gained, text: `+${points(gained)}` } : {}) });
-  if (p) dropShards(s, f.x, f.y, f.kind === "well" ? 10 : 1);
+  say(s, f.kind === "well" ? "big-boom" : "boom", f.x, f.y, { tone: FOES[f.kind].tone, ...(p && seat !== null ? { seat, amount: gained, text: `+${points(gained)}` } : {}) }, f.arena);
+  if (p) dropShards(s, f.x, f.y, f.kind === "well" ? 10 : 1, f.arena);
+  // Overflow: every dozen down sends a pack of invaders into everyone else's arena.
+  if (p && seat !== null && s.rules.overflow && s.seats > 1) {
+    p.pressure += f.kind === "well" ? 5 : 1;
+    while (p.pressure >= SHAPESTORM_OVERFLOW_EVERY) {
+      p.pressure -= SHAPESTORM_OVERFLOW_EVERY;
+      const pack = 3 + Math.min(5, rank(s));
+      say(s, "sent", p.x, p.y, { seat, amount: pack, text: `Sent ${pack}!` }, f.arena);
+      s.pilots.forEach((o, other) => {
+        if (other === seat || !flying(o)) return;
+        const arena = arenaOf(s, other);
+        // From the corner furthest from them.
+        const cx = o.x < W / 2 ? W - 500 : 500;
+        const cy = o.y < H / 2 ? H - 500 : 500;
+        for (let i = 0; i < pack; i++) add(s, "invader", cx + (i % 3) * 200 * (cx > W / 2 ? -1 : 1), cy + Math.floor(i / 3) * 200 * (cy > H / 2 ? -1 : 1), arena);
+        say(s, "incoming", cx, cy, { seat: other, amount: pack, tone: "orange" }, arena);
+      });
+    }
+  }
   if (f.kind === "splitter") {
     // Three spinners, wheeling out from where it was.
     for (let i = 0; i < 3; i++) {
       const [dx, dy] = direction(i * 12000 + (s.tick % 12000));
-      add(s, "spinner", f.x + rnd(dx * 220), f.y + rnd(dy * 220));
+      add(s, "spinner", f.x + rnd(dx * 220), f.y + rnd(dy * 220), f.arena);
       const spun = s.foes[s.foes.length - 1];
       if (spun?.kind === "spinner") spun.a = i * 12000;
     }
@@ -355,7 +399,7 @@ function moveFoe(s: ShapestormState, f: Foe) {
     f.warp--;
     return;
   }
-  const target = nearestPilot(s, f.x, f.y);
+  const target = nearestPilot(s, f.x, f.y, f.arena);
   const rand = nextRandom(s);
   switch (f.kind) {
     case "drifter": {
@@ -367,10 +411,11 @@ function moveFoe(s: ShapestormState, f: Foe) {
       break;
     }
     case "chaser":
+    case "invader":
     case "splitter": {
       if (!target) break;
       // A chaser gets going: slow at first, then at full pace.
-      const most = f.kind === "chaser" ? speed(s, 24, 2, 40) : speed(s, 20, 1, 30);
+      const most = f.kind === "invader" ? speed(s, 30, 2, 44) : f.kind === "chaser" ? speed(s, 24, 2, 40) : speed(s, 20, 1, 30);
       const pace = Math.min(most, 6 + Math.floor(f.t / 4));
       [f.vx, f.vy] = toward(f.x, f.y, target.x, target.y, pace);
       break;
@@ -380,6 +425,7 @@ function moveFoe(s: ShapestormState, f: Foe) {
       let [vx, vy] = toward(f.x, f.y, target.x, target.y, speed(s, 26, 2, 38));
       // A shot heading its way: a quick step sideways, away from its line.
       for (const shot of s.shots) {
+        if (shot.arena !== f.arena) continue;
         const rx = f.x - shot.x;
         const ry = f.y - shot.y;
         const ahead = rx * shot.vx + ry * shot.vy;
@@ -433,14 +479,14 @@ function pull(s: ShapestormState, well: Foe) {
     const strength = rnd((most * (reach - d)) / reach);
     return [rnd((dx * strength) / d), rnd((dy * strength) / d)];
   };
-  for (const p of s.pilots) {
-    if (!flying(p)) continue;
+  for (const [seat, p] of s.pilots.entries()) {
+    if (!flying(p) || arenaOf(s, seat) !== well.arena) continue;
     const [px, py] = tug(p.x, p.y, 16);
     p.x = clamp(p.x + px, SHIP_R, W - SHIP_R);
     p.y = clamp(p.y + py, SHIP_R, H - SHIP_R);
   }
   for (const f of s.foes) {
-    if (f === well || f.kind === "well" || f.hp <= 0 || f.warp > 0) continue;
+    if (f === well || f.kind === "well" || f.hp <= 0 || f.warp > 0 || f.arena !== well.arena) continue;
     const [fx, fy] = tug(f.x, f.y, 24);
     f.x += fx;
     f.y += fy;
@@ -451,10 +497,11 @@ function pull(s: ShapestormState, well: Foe) {
       well.hp += 2;
       well.max = Math.max(well.max, well.hp);
       well.r = Math.min(520, well.r + 14);
-      say(s, "swallow", well.x, well.y);
+      say(s, "swallow", well.x, well.y, {}, well.arena);
     }
   }
   for (const shard of s.shards) {
+    if (shard.arena !== well.arena) continue;
     const [sx, sy] = tug(shard.x, shard.y, 20);
     shard.x += sx;
     shard.y += sy;
@@ -462,10 +509,10 @@ function pull(s: ShapestormState, well: Foe) {
   if (well.a >= WELL_BURST) {
     // Too much: it bursts, and what it swallowed comes out spinning.
     well.hp = 0;
-    say(s, "burst", well.x, well.y, { tone: "red" });
+    say(s, "burst", well.x, well.y, { tone: "red" }, well.arena);
     for (let i = 0; i < 8; i++) {
       const [dx, dy] = direction(i * 4500);
-      add(s, "spinner", well.x + rnd(dx * 300), well.y + rnd(dy * 300));
+      add(s, "spinner", well.x + rnd(dx * 300), well.y + rnd(dy * 300), well.arena);
       const spun = s.foes[s.foes.length - 1];
       if (spun?.kind === "spinner") spun.a = i * 4500;
     }
@@ -477,12 +524,14 @@ function loseShip(s: ShapestormState, seat: number) {
   p.lives--;
   if (together(s)) s.teamMult = Math.max(1, Math.floor(s.teamMult / 2));
   else p.mult = Math.max(1, Math.floor(p.mult / 2));
-  say(s, "down", p.x, p.y, { seat, tone: TONES[seat % TONES.length]! });
+  const arena = arenaOf(s, seat);
+  say(s, "down", p.x, p.y, { seat, tone: TONES[seat % TONES.length]! }, arena);
   // Everything near where it went down goes with it, so the next ship isn't straight back into it.
-  for (const f of s.foes) if (f.hp > 0 && (f.x - p.x) * (f.x - p.x) + (f.y - p.y) * (f.y - p.y) < 2200 * 2200) f.hp = 0;
+  for (const f of s.foes) if (f.hp > 0 && f.arena === arena && (f.x - p.x) * (f.x - p.x) + (f.y - p.y) * (f.y - p.y) < 2200 * 2200) f.hp = 0;
   if (p.lives <= 0) {
     p.out = true;
-    say(s, "out", p.x, p.y, { seat });
+    p.outAt = s.tick;
+    say(s, "out", p.x, p.y, { seat }, arena);
   } else p.down = DOWN_TICKS;
 }
 
@@ -506,13 +555,14 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
     if (p.down > 0) {
       p.down--;
       if (p.down === 0) {
-        [p.x, p.y] = startAt(seat, s.seats);
+        [p.x, p.y] = startAt(seat, s.seats, s.rules.overflow);
         p.ghost = GHOST_TICKS;
-        say(s, "back", p.x, p.y, { seat });
+        say(s, "back", p.x, p.y, { seat }, arenaOf(s, seat));
       }
       p.bombHeld = input.bomb;
       return;
     }
+    const arena = arenaOf(s, seat);
     p.x = clamp(p.x + input.dx, SHIP_R, W - SHIP_R);
     p.y = clamp(p.y + input.dy, SHIP_R, H - SHIP_R);
     if (input.aim >= 0) p.facing = input.aim;
@@ -529,18 +579,18 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
         if (guns === 2) {
           const ox = rnd(-dy * 70);
           const oy = rnd(dx * 70);
-          s.shots.push({ id: s.nextId++, seat, x: p.x + ox, y: p.y + oy, vx, vy, life: SHOT_LIFE });
-          s.shots.push({ id: s.nextId++, seat, x: p.x - ox, y: p.y - oy, vx, vy, life: SHOT_LIFE });
-        } else s.shots.push({ id: s.nextId++, seat, x: p.x, y: p.y, vx, vy, life: SHOT_LIFE });
+          s.shots.push({ id: s.nextId++, seat, arena, x: p.x + ox, y: p.y + oy, vx, vy, life: SHOT_LIFE });
+          s.shots.push({ id: s.nextId++, seat, arena, x: p.x - ox, y: p.y - oy, vx, vy, life: SHOT_LIFE });
+        } else s.shots.push({ id: s.nextId++, seat, arena, x: p.x, y: p.y, vx, vy, life: SHOT_LIFE });
       }
-      say(s, "shoot", p.x, p.y, { seat });
+      say(s, "shoot", p.x, p.y, { seat }, arena);
     }
     if (input.bomb && !p.bombHeld && p.bombs > 0) {
-      // Everything on the field goes, for no points; a moment's safety after.
+      // Everything in the arena goes, for no points; a moment's safety after.
       p.bombs--;
       p.ghost = Math.max(p.ghost, 60);
-      for (const f of s.foes) if (f.hp > 0) f.hp = 0;
-      say(s, "bomb", p.x, p.y, { seat });
+      for (const f of s.foes) if (f.hp > 0 && f.arena === arena) f.hp = 0;
+      say(s, "bomb", p.x, p.y, { seat }, arena);
     }
     p.bombHeld = input.bomb;
   });
@@ -553,19 +603,19 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
     if (shot.x < 0 || shot.x > W || shot.y < 0 || shot.y > H) shot.life = 0;
     if (shot.life <= 0) continue;
     for (const f of s.foes) {
-      if (f.hp <= 0 || f.warp > 0) continue;
+      if (f.hp <= 0 || f.warp > 0 || f.arena !== shot.arena) continue;
       if (!touching(shot.x, shot.y, 40, f.x, f.y, f.r)) continue;
       shot.life = 0;
       f.hp--;
       if (f.hp <= 0) kill(s, f, shot.seat);
-      else say(s, "hit", f.x, f.y, { tone: FOES[f.kind].tone });
+      else say(s, "hit", f.x, f.y, { tone: FOES[f.kind].tone }, f.arena);
       break;
     }
   }
   s.shots = s.shots.filter((shot) => shot.life > 0);
 
   // The shapes: in, moving, pulling.
-  if (--s.spawnCool <= 0 && s.pilots.some(flying)) spawnWave(s);
+  for (let arena = 0; arena < arenas(s); arena++) if (--s.spawnCool[arena]! <= 0 && s.pilots.some((p, seat) => flying(p) && arenaOf(s, seat) === arena)) spawnWave(s, arena);
   for (const f of s.foes) if (f.hp > 0) moveFoe(s, f);
   for (const f of s.foes) if (f.kind === "well" && f.hp > 0) pull(s, f);
   s.foes = s.foes.filter((f) => f.hp > 0);
@@ -573,7 +623,7 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
   // Ships against shapes.
   s.pilots.forEach((p, seat) => {
     if (!flying(p) || p.ghost > 0) return;
-    if (s.foes.some((f) => f.warp === 0 && touching(p.x, p.y, SHIP_R - 40, f.x, f.y, rnd(f.r * 0.8)))) loseShip(s, seat);
+    if (s.foes.some((f) => f.warp === 0 && f.arena === arenaOf(s, seat) && touching(p.x, p.y, SHIP_R - 40, f.x, f.y, rnd(f.r * 0.8)))) loseShip(s, seat);
   });
   s.foes = s.foes.filter((f) => f.hp > 0);
 
@@ -586,7 +636,7 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
     shard.life--;
     let near: { p: Pilot; seat: number; d: number } | null = null;
     s.pilots.forEach((p, seat) => {
-      if (!flying(p)) return;
+      if (!flying(p) || arenaOf(s, seat) !== shard.arena) return;
       const d = Math.sqrt((p.x - shard.x) * (p.x - shard.x) + (p.y - shard.y) * (p.y - shard.y));
       if (d < SHARD_MAGNET && (!near || d < near.d)) near = { p, seat, d };
     });
@@ -598,7 +648,7 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
       if (together(s)) {
         if (s.teamMult < MAX_MULT) s.teamMult++;
       } else if (got.p.mult < MAX_MULT) got.p.mult++;
-      say(s, "shard", shard.x, shard.y, { seat: got.seat, amount: multOf(s, got.p) });
+      say(s, "shard", shard.x, shard.y, { seat: got.seat, amount: multOf(s, got.p) }, shard.arena);
     } else {
       const [mx, my] = toward(shard.x, shard.y, got.p.x, got.p.y, 40);
       shard.x += mx;
@@ -615,14 +665,14 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
         p.nextLife = rnd(p.nextLife * 2.5);
         if (p.lives < MAX_LIVES) {
           p.lives++;
-          say(s, "extend", p.x, p.y, { seat, text: "Extra ship!" });
+          say(s, "extend", p.x, p.y, { seat, text: "Extra ship!" }, arenaOf(s, seat));
         }
       }
       while (p.score >= p.nextBomb) {
         p.nextBomb *= 3;
         if (p.bombs < MAX_BOMBS) {
           p.bombs++;
-          say(s, "bomb-up", p.x, p.y, { seat, text: "+1 bomb" });
+          say(s, "bomb-up", p.x, p.y, { seat, text: "+1 bomb" }, arenaOf(s, seat));
         }
       }
     });
@@ -642,20 +692,26 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
       }
     });
 
-  if (s.pilots.every((p) => p.out)) {
+  // Overflow among two or more: the last one flying has won, and it's over.
+  const standing = s.pilots.filter((p) => !p.out).length;
+  if (standing === 0 || (s.rules.overflow && s.seats > 1 && standing === 1)) {
     s.phase = "over";
+    if (standing === 1) {
+      const seat = s.pilots.findIndex((p) => !p.out);
+      say(s, "won", W / 2, H / 2, { seat, text: "Last one flying!" }, arenaOf(s, seat));
+    }
     say(s, "over", W / 2, H / 2);
   }
 }
 
 function view(s: ShapestormState): ArcadeView {
   const things: ArcadeThing[] = [];
-  for (const shard of s.shards) things.push({ id: shard.id, kind: "shard", x: shard.x, y: shard.y, r: 70, tone: "gold", ...(shard.life < 60 ? { ghost: true } : {}) });
+  for (const shard of s.shards) things.push({ id: shard.id, kind: "shard", x: shard.x + arenaX(shard.arena), y: shard.y, r: 70, tone: "gold", ...(shard.life < 60 ? { ghost: true } : {}) });
   for (const f of s.foes)
     things.push({
       id: f.id,
       kind: `foe:${f.kind}`,
-      x: f.x,
+      x: f.x + arenaX(f.arena),
       y: f.y,
       r: f.r,
       tone: FOES[f.kind].tone,
@@ -663,12 +719,12 @@ function view(s: ShapestormState): ArcadeView {
       ...(f.warp > 0 ? { ghost: true } : {}),
       ...(f.kind === "well" ? { range: SHAPESTORM_WELL_REACH, health: Math.max(0, rnd((f.hp * 1000) / Math.max(1, f.max))) } : {}),
     });
-  for (const shot of s.shots) things.push({ id: shot.id, kind: "shot", x: shot.x, y: shot.y, r: 40, tone: TONES[shot.seat % TONES.length]!, seat: shot.seat, angle: headingOf(shot.vx, shot.vy) });
+  for (const shot of s.shots) things.push({ id: shot.id, kind: "shot", x: shot.x + arenaX(shot.arena), y: shot.y, r: 40, tone: TONES[shot.seat % TONES.length]!, seat: shot.seat, angle: headingOf(shot.vx, shot.vy) });
   s.pilots.forEach((p, seat) => {
     // A pilot out of ships, flying together: the wreck, and how far a rescue has got.
     if (p.out && together(s) && s.phase !== "over") things.push({ id: -101 - seat, kind: "wreck", x: p.x, y: p.y, r: SHAPESTORM_RESCUE_REACH, tone: TONES[seat % TONES.length]!, seat, health: Math.round((p.rescue * 1000) / SHAPESTORM_RESCUE_TICKS) });
     if (!flying(p)) return;
-    things.push({ id: -1 - seat, kind: "ship", x: p.x, y: p.y, r: SHIP_R, core: SHIP_R - 40, tone: TONES[seat % TONES.length]!, seat, angle: p.facing, ...(p.ghost > 0 ? { ghost: true } : {}) });
+    things.push({ id: -1 - seat, kind: "ship", x: p.x + arenaX(arenaOf(s, seat)), y: p.y, r: SHIP_R, core: SHIP_R - 40, tone: TONES[seat % TONES.length]!, seat, angle: p.facing, ...(p.ghost > 0 ? { ghost: true } : {}) });
   });
   const score = crewScore(s);
   return {
@@ -676,7 +732,8 @@ function view(s: ShapestormState): ArcadeView {
     tick: s.tick,
     rate: RATE,
     seats: s.seats,
-    field: SHAPESTORM_FIELD,
+    // Overflow lays the arenas side by side, a gap between.
+    field: { width: arenaX(arenas(s) - 1) + W, height: H },
     things,
     pilots: s.pilots.map((p, seat) => ({
       seat,
@@ -715,7 +772,9 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
   let target: Foe | null = null;
   let targetD = Infinity;
   let danger = Infinity;
+  const arena = arenaOf(s, seat);
   for (const f of s.foes) {
+    if (f.arena !== arena) continue;
     const dx = p.x - f.x;
     const dy = p.y - f.y;
     const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
@@ -736,6 +795,7 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
     if (f.warp === 0) danger = Math.min(danger, d - f.r);
   }
   for (const shard of s.shards) {
+    if (shard.arena !== arena) continue;
     const dx = shard.x - p.x;
     const dy = shard.y - p.y;
     const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
@@ -778,6 +838,9 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
 
 // ---- The game ------------------------------------------------------------------------------------
 
+/** How long a pilot lasted, for Overflow's order: still flying is longest. */
+const lasted = (p: Pilot) => (p.out ? p.outAt : Number.MAX_SAFE_INTEGER);
+
 function summary(s: ShapestormState): ArcadeSummary {
   const scores = s.pilots.map((p) => p.score);
   const score = crewScore(s);
@@ -791,7 +854,10 @@ function summary(s: ShapestormState): ArcadeSummary {
     score,
     scores,
     scoreLine: s.seats > 1 ? `Level ${s.level} · ${points(score)} (${scores.map((n, seat) => `${who(seat)} ${points(n)}`).join(" · ")})` : `Level ${s.level} · ${points(score)}`,
-    order: scores.map((n, seat) => ({ n, seat })).sort((a, b) => b.n - a.n || a.seat - b.seat).map((e) => e.seat),
+    // Overflow is won by lasting: whoever's still flying, then whoever went last; a score breaks a tie. Otherwise, by score.
+    order: s.rules.overflow
+      ? s.pilots.map((p, seat) => ({ p, seat })).sort((a, b) => lasted(b.p) - lasted(a.p) || b.p.score - a.p.score || a.seat - b.seat).map((e) => e.seat)
+      : scores.map((n, seat) => ({ n, seat })).sort((a, b) => b.n - a.n || a.seat - b.seat).map((e) => e.seat),
   };
 }
 
@@ -806,6 +872,7 @@ function normalize(rules: unknown): ShapestormRules {
     lives: number(given.lives, preset.lives, 1, MAX_LIVES),
     bombs: number(given.bombs, preset.bombs, 0, MAX_BOMBS),
     pace: number(given.pace, preset.pace, 60, 150),
+    overflow: typeof given.overflow === "boolean" ? given.overflow : preset.overflow,
     together: typeof given.together === "boolean" ? given.together : preset.together,
     extras: typeof given.extras === "boolean" ? given.extras : preset.extras,
   };
@@ -825,6 +892,7 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
     { key: "lives", label: "Ships", hint: "How many each pilot starts with", kind: "number", min: 1, max: MAX_LIVES },
     { key: "bombs", label: "Bombs", hint: "How many each pilot starts with. A bomb clears the arena", kind: "number", min: 0, max: MAX_BOMBS },
     { key: "pace", label: "Pace", kind: "choice", options: [[80, "Gentle"], [100, "Normal"], [125, "Frantic"], [150, "Wild"]] },
+    { key: "overflow", label: "Overflow", hint: "Versus: an arena each, and every dozen you bring down sends invaders to everyone else. Last one flying wins", kind: "toggle" },
     { key: "together", label: "Fly together", hint: "With a crew: one multiplier for everyone, and a pilot out of ships comes back if a crewmate stays beside the wreck", kind: "toggle" },
     { key: "extras", label: "Extras", hint: "Extra ships and bombs with the score, each further off than the last", kind: "toggle" },
   ],
@@ -843,7 +911,8 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
       `A new level every ${SHAPESTORM_LEVEL_SECONDS} seconds: more shapes, and quicker.`,
       "Every shape you bring down leaves a shard. Each shard you pick up puts your multiplier up one, to ×99; losing a ship halves it.",
       "More guns with the score: two at 15,000, a spread of three at 60,000.",
-      rules.together ? "Flying with a crew: one multiplier for everyone, and a pilot out of ships leaves a wreck. Stay beside it for a moment and they're back, with a ship." : "Flying with a crew, every pilot has a multiplier of their own, and a pilot out of ships is out.",
+      ...(rules.overflow ? [`Overflow: everyone has an arena of their own. Every ${SHAPESTORM_OVERFLOW_EVERY} shapes you bring down (a well counts five) sends a pack of invaders into everyone else's. Last one flying wins.`] : []),
+      rules.overflow ? "Every pilot has a multiplier of their own." : rules.together ? "Flying with a crew: one multiplier for everyone, and a pilot out of ships leaves a wreck. Stay beside it for a moment and they're back, with a ship." : "Flying with a crew, every pilot has a multiplier of their own, and a pilot out of ships is out.",
       rules.extras ? "An extra ship at 100,000 points, 250,000, 625,000 and on; an extra bomb at 150,000, 450,000 and on." : "No extra ships or bombs.",
     ];
   },
@@ -863,14 +932,14 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
       tick: 0,
       phase: "play",
       pilots: Array.from({ length: count }, (_, seat) => {
-        const [x, y] = startAt(seat, count);
-        return { x, y, facing: 27000, lives: rules.lives, bombs: rules.bombs, out: false, down: 0, ghost: GHOST_TICKS, cool: 0, bombHeld: false, score: 0, mult: 1, kills: 0, shards: 0, nextLife: 100_000, nextBomb: 150_000, rescue: 0 };
+        const [x, y] = startAt(seat, count, rules.overflow);
+        return { x, y, facing: 27000, pressure: 0, outAt: 0, lives: rules.lives, bombs: rules.bombs, out: false, down: 0, ghost: GHOST_TICKS, cool: 0, bombHeld: false, score: 0, mult: 1, kills: 0, shards: 0, nextLife: 100_000, nextBomb: 150_000, rescue: 0 };
       }),
       shots: [],
       foes: [],
       shards: [],
       nextId: 1,
-      spawnCool: 60,
+      spawnCool: Array.from({ length: rules.overflow ? count : 1 }, () => 60),
       level: 1,
       teamMult: 1,
       banner: { text: "Shapestorm", until: RATE * 2 },

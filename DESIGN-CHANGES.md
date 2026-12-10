@@ -360,3 +360,10 @@ Asked for: "replicate geometry wars using some of the shit storm engine ... focu
 - **One multiplier for the crew.** Whoever picks up a shard raises it for everyone, and anyone losing a ship halves it for everyone: you're paid for staying together and covering each other, not for racing each other to the shards. It's a rule (`together`, on in every preset) so a group that would rather compete can turn it off.
 - **Rescues instead of sitting out.** A pilot out of ships leaves a wreck; a crewmate who stays beside it for two and a half seconds brings them back with one ship. Staying still beside a wreck in a swarm is the risk that makes it mean something. The game only ends when nobody is flying.
 - Computer crewmates go to a wreck when there's one.
+
+### Shapestorm step 3: Overflow
+
+- **An arena each, side by side,** rather than one shared arena: nobody has to share a camera, so it works at any number, on one screen or at a table of phones, and there's no getting in each other's way.
+- **What you bring down overflows into everyone else's arena:** every dozen sends a pack of invaders (bigger as the levels go up) to every rival still flying, from the corner furthest from them. A well counts five, so taking one down is worth the risk.
+- **Last one flying wins,** and the game ends there: playing on alone after winning would only pad a score that isn't what's being played for. The order is by who lasted longest; the score breaks a tie. A bomb only clears your own arena.
+- One run of rules: the Overflow preset (three ships, two bombs, extras on). Any preset can be made Overflow with the toggle.
