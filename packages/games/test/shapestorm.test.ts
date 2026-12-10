@@ -2,7 +2,7 @@
 // ship halves it, a splitter breaks into spinners, a well pulls and swallows and bursts, a bomb
 // clears the arena for nothing, more guns come with the score, and the levels come with time.
 import { describe, expect, it } from "vitest";
-import { SHAPESTORM_ARENA_GAP, SHAPESTORM_FIELD, SHAPESTORM_OVERFLOW_EVERY, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_RESCUE_TICKS, SHAPESTORM_SPEED, SHAPESTORM_GATE_HALF, shapestorm, shapestormDaily, SHAPESTORM_SHIPS, type ShapestormInput, type ShapestormState } from "../src/index.js";
+import { SHAPESTORM_ARENA_GAP, SHAPESTORM_FIELD, SHAPESTORM_OVERFLOW_EVERY, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_RESCUE_TICKS, SHAPESTORM_SPEED, SHAPESTORM_GATE_HALF, shapestorm, shapestormDaily, SHAPESTORM_SHIPS, SHAPESTORM_SHIP_PICK_TICKS, type ShapestormInput, type ShapestormState } from "../src/index.js";
 
 const STANDARD = SHAPESTORM_PRESETS[0]!;
 const still: ShapestormInput = { dx: 0, dy: 0, aim: SHAPESTORM_NO_AIM, bomb: false };
@@ -421,5 +421,20 @@ describe("Shapestorm", () => {
       shape(s, "chaser", 3000 + Math.round(dx * 420), 3000 + Math.round(dy * 420));
     }
     expect(shapestorm.bot(s, 0, { skill: 0.9, sloppy: 0 } as never, () => 0.5).bomb).toBe(true);
+  });
+
+  it("lets a pilot change ship with their controls at the start, and only then", () => {
+    const s = shapestorm.newGame(STANDARD, 2, 1);
+    s.spawnCool = [1e9];
+    shapestorm.step(s, [{ ...still, ship: "hammer" }, shapestorm.input({ ...still, ship: "nonsense" })]);
+    expect(s.pilots.map((p) => p.ship)).toEqual(["hammer", "arrow"]);
+    expect(s.pilots[0]!.bombs).toBe(STANDARD.bombs + 1);
+    expect(kinds(s)).toContain("ship");
+    shapestorm.step(s, [{ ...still, ship: "dart" }, still]);
+    expect(s.pilots[0]!.ship).toBe("dart");
+    expect(s.pilots[0]!.bombs).toBe(STANDARD.bombs);
+    while (s.tick <= SHAPESTORM_SHIP_PICK_TICKS) shapestorm.step(s, [still, still]);
+    shapestorm.step(s, [{ ...still, ship: "comet" }, still]);
+    expect(s.pilots[0]!.ship).toBe("dart");
   });
 });

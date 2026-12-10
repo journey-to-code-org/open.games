@@ -81,7 +81,9 @@ export type ShapestormShip = keyof typeof SHAPESTORM_SHIPS;
 export const SHAPESTORM_SHIP_IDS = Object.keys(SHAPESTORM_SHIPS) as ShapestormShip[];
 const isShip = (id: unknown): id is ShapestormShip => typeof id === "string" && id in SHAPESTORM_SHIPS;
 /** A pilot's ship, by seat. */
-const shipOf = (s: ShapestormState, seat: number) => SHAPESTORM_SHIPS[s.rules.ships?.[seat] ?? "arrow"];
+const shipOf = (s: ShapestormState, seat: number) => SHAPESTORM_SHIPS[s.pilots[seat]?.ship ?? "arrow"];
+/** How long at the start a pilot may still change ship (with `ship` in their controls): the opening banner. */
+export const SHAPESTORM_SHIP_PICK_TICKS = 120;
 const WARP_TICKS = 50;
 const DOWN_TICKS = 90;
 const GHOST_TICKS = 150;
@@ -162,6 +164,11 @@ export interface ShapestormInput {
   aim: number;
   /** A bomb goes off when this turns from false to true. */
   bomb: boolean;
+  /**
+   * A ship to fly instead, in the first `SHAPESTORM_SHIP_PICK_TICKS`: how each person at a live
+   * table flies the ship they chose, whatever the host's rules say. Ignored after.
+   */
+  ship?: ShapestormShip;
 }
 
 interface Pilot {
@@ -192,6 +199,8 @@ interface Pilot {
   outAt: number;
   /** A power-up working now, and the tick it runs out. */
   boost: { kind: ShapestormPower; until: number } | null;
+  /** The ship it flies. */
+  ship: ShapestormShip;
   /** How far it moved last tick (for a computer pilot's steering, which turns rather than snaps). */
   vx: number;
   vy: number;
@@ -301,7 +310,7 @@ function safeInput(given: unknown): ShapestormInput {
   }
   const aimed = whole(g.aim);
   const aim = typeof g.aim === "number" && Number.isFinite(g.aim) && aimed >= 0 && aimed < 36000 ? aimed : SHAPESTORM_NO_AIM;
-  return { dx, dy, aim, bomb: g.bomb === true };
+  return { dx, dy, aim, bomb: g.bomb === true, ...(isShip(g.ship) ? { ship: g.ship } : {}) };
 }
 
 const FOES: Record<ShapestormShape, { r: number; hp: number; worth: number; tone: string }> = {
@@ -874,6 +883,12 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
       return;
     }
     const arena = arenaOf(s, seat);
+    // A ship chosen at the start, in place of the rules' (its spare bomb with it, or without).
+    if (input.ship && input.ship !== p.ship && s.tick <= SHAPESTORM_SHIP_PICK_TICKS) {
+      if (!s.rules.pacifism) p.bombs = clamp(p.bombs - SHAPESTORM_SHIPS[p.ship].bombs + SHAPESTORM_SHIPS[input.ship].bombs, 0, MAX_BOMBS);
+      p.ship = input.ship;
+      say(s, "ship", p.x, p.y, { seat, text: SHAPESTORM_SHIPS[p.ship].name }, arena);
+    }
     const ship = shipOf(s, seat);
     // Full stick is the ship's own speed.
     const mx = ship.speed === SHAPESTORM_SPEED ? input.dx : rnd((input.dx * ship.speed) / SHAPESTORM_SPEED);
@@ -1132,7 +1147,7 @@ function view(s: ShapestormState): ArcadeView {
     if (p.out && together(s) && s.phase !== "over") things.push({ id: -101 - seat, kind: "wreck", x: p.x, y: p.y, r: SHAPESTORM_RESCUE_REACH, tone: TONES[seat % TONES.length]!, seat, health: Math.round((p.rescue * 1000) / SHAPESTORM_RESCUE_TICKS) });
     if (!flying(p)) return;
     const boost = p.boost && p.boost.until > s.tick ? p.boost : null;
-    const ship = s.rules.ships?.[seat] ?? "arrow";
+    const ship = p.ship;
     things.push({ id: -1 - seat, kind: "ship", label: ship, x: p.x + arenaX(arenaOf(s, seat)), y: p.y, ...(boost ? { mark: boost.kind, level: Math.ceil((boost.until - s.tick) / RATE) } : {}), r: SHIP_R + SHAPESTORM_SHIPS[ship].hull, core: SHIP_R - 40 + SHAPESTORM_SHIPS[ship].hull, tone: TONES[seat % TONES.length]!, seat, angle: p.facing, ...(p.ghost > 0 ? { ghost: true } : {}) });
   });
   const score = crewScore(s);
@@ -1547,7 +1562,7 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
       phase: "play",
       pilots: Array.from({ length: count }, (_, seat) => {
         const [x, y] = startAt(seat, count, rules.overflow);
-        return { x, y, vx: 0, vy: 0, facing: 27000, pressure: 0, outAt: 0, boost: null, lives: rules.lives, bombs: rules.pacifism ? 0 : Math.min(MAX_BOMBS, rules.bombs + SHAPESTORM_SHIPS[rules.ships?.[seat] ?? "arrow"].bombs), out: false, down: 0, ghost: GHOST_TICKS, cool: 0, bombHeld: false, score: 0, mult: 1, kills: 0, shards: 0, nextLife: 100_000, nextBomb: 150_000, rescue: 0 };
+        return { x, y, ship: rules.ships?.[seat] ?? "arrow", vx: 0, vy: 0, facing: 27000, pressure: 0, outAt: 0, boost: null, lives: rules.lives, bombs: rules.pacifism ? 0 : Math.min(MAX_BOMBS, rules.bombs + SHAPESTORM_SHIPS[rules.ships?.[seat] ?? "arrow"].bombs), out: false, down: 0, ghost: GHOST_TICKS, cool: 0, bombHeld: false, score: 0, mult: 1, kills: 0, shards: 0, nextLife: 100_000, nextBomb: 150_000, rescue: 0 };
       }),
       shots: [],
       foes: [],
