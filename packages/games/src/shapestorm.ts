@@ -1,7 +1,8 @@
 // Shapestorm: a twin-stick shooter in a square arena. Move with one stick, aim with the other, and
 // the guns fire where you aim. Shapes warp in from everywhere, more and faster the longer you last;
 // what you bring down leaves a shard behind, and every shard you pick up puts your multiplier up one.
-// One to four ships share the arena.
+// One to four ships share the arena. Flying together (the default), a crew shares one multiplier,
+// and a pilot whose last ship is gone leaves a wreck a crewmate can bring back by staying beside it.
 //
 // The shapes:
 //   - Drifter: wanders, and bounces off the walls. Harmless unless you fly into it.
@@ -58,6 +59,9 @@ const MAX_FOES = 120;
 const MAX_SHARDS = 160;
 const MAX_LIVES = 9;
 const MAX_BOMBS = 6;
+/** How close a crewmate has to stay to a wreck, and for how long, to bring its pilot back. */
+export const SHAPESTORM_RESCUE_REACH = 600;
+export const SHAPESTORM_RESCUE_TICKS = 150;
 /** Shapes swallowed by a well before it bursts. */
 const WELL_BURST = 12;
 
@@ -68,15 +72,17 @@ export interface ShapestormRules extends BaseRules {
   bombs: number;
   /** How fast the shapes move, as a percentage. */
   pace: number;
+  /** A crew flies together: one multiplier for everyone, and a pilot out of ships can be brought back by a crewmate. Alone, it changes nothing. */
+  together: boolean;
   /** Extra ships and bombs with the score: a ship at 100,000, 250,000 and on, each two and a half times the last; a bomb at 150,000, then three times the last each time. */
   extras: boolean;
 }
 
 export const SHAPESTORM_PRESETS: ShapestormRules[] = [
-  { id: "standard", name: "Standard", lives: 3, bombs: 3, pace: 100, extras: true },
-  { id: "gentle", name: "Gentle", lives: 5, bombs: 5, pace: 80, extras: true },
-  { id: "frantic", name: "Frantic", lives: 3, bombs: 2, pace: 125, extras: true },
-  { id: "onelife", name: "One life", lives: 1, bombs: 3, pace: 100, extras: false },
+  { id: "standard", name: "Standard", lives: 3, bombs: 3, pace: 100, together: true, extras: true },
+  { id: "gentle", name: "Gentle", lives: 5, bombs: 5, pace: 80, together: true, extras: true },
+  { id: "frantic", name: "Frantic", lives: 3, bombs: 2, pace: 125, together: true, extras: true },
+  { id: "onelife", name: "One life", lives: 1, bombs: 3, pace: 100, together: true, extras: false },
 ];
 
 /** What a pilot's controls are doing during a tick. */
@@ -110,6 +116,8 @@ interface Pilot {
   shards: number;
   nextLife: number;
   nextBomb: number;
+  /** Out of ships, flying together: how long a crewmate has stayed beside the wreck. */
+  rescue: number;
 }
 
 interface Shot {
@@ -165,6 +173,8 @@ export interface ShapestormState {
   spawnCool: number;
   /** The level reached, from 1. */
   level: number;
+  /** The crew's multiplier, flying together. */
+  teamMult: number;
   banner: { text: string; until: number } | null;
   events: ArcadeEvent[];
 }
@@ -207,6 +217,9 @@ const rank = (s: ShapestormState) => s.level - 1;
 const speed = (s: ShapestormState, base: number, perLevel: number, most: number) => rnd((Math.min(most, base + perLevel * rank(s)) * s.rules.pace) / 100);
 const flying = (p: Pilot) => !p.out && p.down === 0;
 const crewScore = (s: ShapestormState) => s.pilots.reduce((sum, p) => sum + p.score, 0);
+/** Flying as a crew: one multiplier, and rescues. */
+const together = (s: ShapestormState) => s.rules.together && s.seats > 1;
+const multOf = (s: ShapestormState, p: Pilot) => (together(s) ? s.teamMult : p.mult);
 const startAt = (seat: number, seats: number): [number, number] => (seats === 1 ? [W / 2, H / 2] : [[2000, 2000], [4000, 4000], [4000, 2000], [2000, 4000]][seat] as [number, number]);
 
 function say(s: ShapestormState, kind: string, x: number, y: number, more: Partial<ArcadeEvent> = {}) {
@@ -318,7 +331,7 @@ function dropShards(s: ShapestormState, x: number, y: number, count: number) {
 function kill(s: ShapestormState, f: Foe, seat: number | null) {
   f.hp = 0;
   const p = seat === null ? null : s.pilots[seat]!;
-  const gained = p ? f.worth * p.mult : 0;
+  const gained = p ? f.worth * multOf(s, p) : 0;
   if (p) {
     p.score += gained;
     p.kills++;
@@ -462,7 +475,8 @@ function pull(s: ShapestormState, well: Foe) {
 function loseShip(s: ShapestormState, seat: number) {
   const p = s.pilots[seat]!;
   p.lives--;
-  p.mult = Math.max(1, Math.floor(p.mult / 2));
+  if (together(s)) s.teamMult = Math.max(1, Math.floor(s.teamMult / 2));
+  else p.mult = Math.max(1, Math.floor(p.mult / 2));
   say(s, "down", p.x, p.y, { seat, tone: TONES[seat % TONES.length]! });
   // Everything near where it went down goes with it, so the next ship isn't straight back into it.
   for (const f of s.foes) if (f.hp > 0 && (f.x - p.x) * (f.x - p.x) + (f.y - p.y) * (f.y - p.y) < 2200 * 2200) f.hp = 0;
@@ -581,8 +595,10 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
     if (got.d < SHARD_PICKUP) {
       shard.life = 0;
       got.p.shards++;
-      if (got.p.mult < MAX_MULT) got.p.mult++;
-      say(s, "shard", shard.x, shard.y, { seat: got.seat, amount: got.p.mult });
+      if (together(s)) {
+        if (s.teamMult < MAX_MULT) s.teamMult++;
+      } else if (got.p.mult < MAX_MULT) got.p.mult++;
+      say(s, "shard", shard.x, shard.y, { seat: got.seat, amount: multOf(s, got.p) });
     } else {
       const [mx, my] = toward(shard.x, shard.y, got.p.x, got.p.y, 40);
       shard.x += mx;
@@ -611,6 +627,21 @@ function step(s: ShapestormState, inputs: readonly (ShapestormInput | null | und
       }
     });
 
+  // Wrecks: a crewmate staying beside one brings its pilot back, with a ship, after a moment.
+  if (together(s))
+    s.pilots.forEach((p, seat) => {
+      if (!p.out) return;
+      const helped = s.pilots.some((o) => o !== p && flying(o) && touching(o.x, o.y, 0, p.x, p.y, SHAPESTORM_RESCUE_REACH));
+      p.rescue = helped ? p.rescue + 1 : Math.max(0, p.rescue - 2);
+      if (p.rescue >= SHAPESTORM_RESCUE_TICKS) {
+        p.out = false;
+        p.rescue = 0;
+        p.lives = 1;
+        p.ghost = GHOST_TICKS;
+        say(s, "rescued", p.x, p.y, { seat, tone: TONES[seat % TONES.length]!, text: "Back in!" });
+      }
+    });
+
   if (s.pilots.every((p) => p.out)) {
     s.phase = "over";
     say(s, "over", W / 2, H / 2);
@@ -634,6 +665,8 @@ function view(s: ShapestormState): ArcadeView {
     });
   for (const shot of s.shots) things.push({ id: shot.id, kind: "shot", x: shot.x, y: shot.y, r: 40, tone: TONES[shot.seat % TONES.length]!, seat: shot.seat, angle: headingOf(shot.vx, shot.vy) });
   s.pilots.forEach((p, seat) => {
+    // A pilot out of ships, flying together: the wreck, and how far a rescue has got.
+    if (p.out && together(s) && s.phase !== "over") things.push({ id: -101 - seat, kind: "wreck", x: p.x, y: p.y, r: SHAPESTORM_RESCUE_REACH, tone: TONES[seat % TONES.length]!, seat, health: Math.round((p.rescue * 1000) / SHAPESTORM_RESCUE_TICKS) });
     if (!flying(p)) return;
     things.push({ id: -1 - seat, kind: "ship", x: p.x, y: p.y, r: SHIP_R, core: SHIP_R - 40, tone: TONES[seat % TONES.length]!, seat, angle: p.facing, ...(p.ghost > 0 ? { ghost: true } : {}) });
   });
@@ -651,7 +684,7 @@ function view(s: ShapestormState): ArcadeView {
       score: p.score,
       lives: p.lives,
       stats: [
-        { key: "mult", label: "×", value: p.mult, max: MAX_MULT },
+        { key: "mult", label: "×", value: multOf(s, p), max: MAX_MULT },
         { key: "bombs", label: "Bombs", value: p.bombs, max: MAX_BOMBS },
       ],
     })),
@@ -711,6 +744,18 @@ function bot(s: ShapestormState, seat: number, style: PlayStyle, rand: () => num
       my += (dy / d) * 0.4;
     }
   }
+  // A crewmate's wreck: go and stand beside it.
+  if (together(s))
+    for (const o of s.pilots) {
+      if (o === p || !o.out) continue;
+      const dx = o.x - p.x;
+      const dy = o.y - p.y;
+      const d = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+      if (d > SHAPESTORM_RESCUE_REACH / 2) {
+        mx += (dx / d) * 1.2;
+        my += (dy / d) * 1.2;
+      }
+    }
   if (rand() < sloppy) {
     mx += rand() * 2 - 1;
     my += rand() * 2 - 1;
@@ -761,6 +806,7 @@ function normalize(rules: unknown): ShapestormRules {
     lives: number(given.lives, preset.lives, 1, MAX_LIVES),
     bombs: number(given.bombs, preset.bombs, 0, MAX_BOMBS),
     pace: number(given.pace, preset.pace, 60, 150),
+    together: typeof given.together === "boolean" ? given.together : preset.together,
     extras: typeof given.extras === "boolean" ? given.extras : preset.extras,
   };
 }
@@ -779,6 +825,7 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
     { key: "lives", label: "Ships", hint: "How many each pilot starts with", kind: "number", min: 1, max: MAX_LIVES },
     { key: "bombs", label: "Bombs", hint: "How many each pilot starts with. A bomb clears the arena", kind: "number", min: 0, max: MAX_BOMBS },
     { key: "pace", label: "Pace", kind: "choice", options: [[80, "Gentle"], [100, "Normal"], [125, "Frantic"], [150, "Wild"]] },
+    { key: "together", label: "Fly together", hint: "With a crew: one multiplier for everyone, and a pilot out of ships comes back if a crewmate stays beside the wreck", kind: "toggle" },
     { key: "extras", label: "Extras", hint: "Extra ships and bombs with the score, each further off than the last", kind: "toggle" },
   ],
   normalize,
@@ -796,6 +843,7 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
       `A new level every ${SHAPESTORM_LEVEL_SECONDS} seconds: more shapes, and quicker.`,
       "Every shape you bring down leaves a shard. Each shard you pick up puts your multiplier up one, to ×99; losing a ship halves it.",
       "More guns with the score: two at 15,000, a spread of three at 60,000.",
+      rules.together ? "Flying with a crew: one multiplier for everyone, and a pilot out of ships leaves a wreck. Stay beside it for a moment and they're back, with a ship." : "Flying with a crew, every pilot has a multiplier of their own, and a pilot out of ships is out.",
       rules.extras ? "An extra ship at 100,000 points, 250,000, 625,000 and on; an extra bomb at 150,000, 450,000 and on." : "No extra ships or bombs.",
     ];
   },
@@ -816,7 +864,7 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
       phase: "play",
       pilots: Array.from({ length: count }, (_, seat) => {
         const [x, y] = startAt(seat, count);
-        return { x, y, facing: 27000, lives: rules.lives, bombs: rules.bombs, out: false, down: 0, ghost: GHOST_TICKS, cool: 0, bombHeld: false, score: 0, mult: 1, kills: 0, shards: 0, nextLife: 100_000, nextBomb: 150_000 };
+        return { x, y, facing: 27000, lives: rules.lives, bombs: rules.bombs, out: false, down: 0, ghost: GHOST_TICKS, cool: 0, bombHeld: false, score: 0, mult: 1, kills: 0, shards: 0, nextLife: 100_000, nextBomb: 150_000, rescue: 0 };
       }),
       shots: [],
       foes: [],
@@ -824,6 +872,7 @@ export const shapestorm: ArcadeGame<ShapestormRules, ShapestormState, Shapestorm
       nextId: 1,
       spawnCool: 60,
       level: 1,
+      teamMult: 1,
       banner: { text: "Shapestorm", until: RATE * 2 },
       events: [],
     };

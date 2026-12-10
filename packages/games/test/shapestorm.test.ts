@@ -2,7 +2,7 @@
 // ship halves it, a splitter breaks into spinners, a well pulls and swallows and bursts, a bomb
 // clears the arena for nothing, more guns come with the score, and the levels come with time.
 import { describe, expect, it } from "vitest";
-import { SHAPESTORM_FIELD, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_SPEED, shapestorm, type ShapestormInput, type ShapestormState } from "../src/index.js";
+import { SHAPESTORM_FIELD, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_RESCUE_TICKS, SHAPESTORM_SPEED, shapestorm, type ShapestormInput, type ShapestormState } from "../src/index.js";
 
 const STANDARD = SHAPESTORM_PRESETS[0]!;
 const still: ShapestormInput = { dx: 0, dy: 0, aim: SHAPESTORM_NO_AIM, bomb: false };
@@ -139,5 +139,45 @@ describe("Shapestorm", () => {
     const p = s.pilots[0]!;
     const fresh = s.foes.filter((f) => f.t <= 1);
     for (const f of fresh) expect(Math.hypot(f.x - p.x, f.y - p.y)).toBeGreaterThan(1000);
+  });
+
+  it("shares one multiplier in a crew flying together, and halves it for everyone when a ship is lost", () => {
+    const s = quiet(2);
+    const [a, b] = s.pilots;
+    s.shards.push({ id: s.nextId++, x: a!.x, y: a!.y, vx: 0, vy: 0, life: 100 });
+    shapestorm.step(s, [still, still]);
+    expect(s.teamMult).toBe(2);
+    expect(shapestorm.view(s).pilots.map((p) => p.stats[0]!.value)).toEqual([2, 2]);
+    s.teamMult = 10;
+    shape(s, "chaser", b!.x, b!.y);
+    shapestorm.step(s, [still, still]);
+    expect(s.teamMult).toBe(5);
+    // Not together: each their own.
+    const apart = shapestorm.newGame({ ...STANDARD, together: false }, 2, 1);
+    apart.spawnCool = 1e9;
+    apart.shards.push({ id: apart.nextId++, x: apart.pilots[0]!.x, y: apart.pilots[0]!.y, vx: 0, vy: 0, life: 100 });
+    shapestorm.step(apart, [still, still]);
+    expect(apart.pilots.map((p) => p.mult)).toEqual([2, 1]);
+  });
+
+  it("brings a pilot out of ships back when a crewmate stays beside the wreck", () => {
+    const s = quiet(2);
+    const [a, b] = s.pilots;
+    a!.lives = 1;
+    shape(s, "chaser", a!.x, a!.y);
+    shapestorm.step(s, [still, still]);
+    expect(a!.out).toBe(true);
+    expect(shapestorm.view(s).things.some((t) => t.kind === "wreck" && t.seat === 0)).toBe(true);
+    expect(shapestorm.summary(s).over).toBe(false);
+    // The crewmate flies over and stays.
+    b!.x = a!.x + 200;
+    b!.y = a!.y;
+    for (let i = 0; i < SHAPESTORM_RESCUE_TICKS && a!.out; i++) shapestorm.step(s, [still, still]);
+    expect(a!.out).toBe(false);
+    expect(a!.lives).toBe(1);
+    expect(kinds(s)).toContain("rescued");
+    // Alone, or not together, out is out.
+    const apart = shapestorm.newGame({ ...STANDARD, together: false }, 2, 1);
+    expect(shapestorm.view(apart).things.some((t) => t.kind === "wreck")).toBe(false);
   });
 });

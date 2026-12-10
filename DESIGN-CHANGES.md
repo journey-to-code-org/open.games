@@ -354,3 +354,9 @@ Asked for: "replicate geometry wars using some of the shit storm engine ... focu
 - **Losing a ship** halves the multiplier rather than resetting it, and clears only the shapes near where it went down, not the whole arena: with others in the same arena, a clear of everything would be a gift to them.
 - **Extras.** A fixed step (an extra ship every 75,000) handed out a ship nearly every minute, because the multiplier makes scores climb fast, so each extra is further off than the last: ships at 100,000, then two and a half times the last; bombs at 150,000, then three times the last.
 - **How hard.** A level every 30 seconds. Computer pilots, which see everything, last about four to seven minutes on Standard and around three on One life; people will last less, which is how it should be at first.
+
+### Shapestorm step 2: flying together
+
+- **One multiplier for the crew.** Whoever picks up a shard raises it for everyone, and anyone losing a ship halves it for everyone: you're paid for staying together and covering each other, not for racing each other to the shards. It's a rule (`together`, on in every preset) so a group that would rather compete can turn it off.
+- **Rescues instead of sitting out.** A pilot out of ships leaves a wreck; a crewmate who stays beside it for two and a half seconds brings them back with one ship. Staying still beside a wreck in a swarm is the risk that makes it mean something. The game only ends when nobody is flying.
+- Computer crewmates go to a wreck when there's one.
