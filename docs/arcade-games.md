@@ -101,6 +101,23 @@ A boss says what it is doing with a `boss-pose` event: `text` is the pose (`blas
 
 **A mode of somebody's own.** Shitstorm's rules can carry `tuning` (a `SkyfireTuning`): which foes a wave may bring, each with the wave it first comes on and how often it is picked; how much a wave brings; how much a foe takes; how often they fire; how fast it all gets harder; how often the boss comes (or never), how much it takes and how long it stays; the guns a ship starts with; and the score for the first extra ship. Everything is optional and a percentage is of the game's own. `normalize` keeps each number whole and in range, drops what the game doesn't know, leaves `tuning` off altogether when nothing is left (so the game's own presets are byte for byte the rules they were, and play tick for tick as they did), and renames a tuned set of rules that calls itself one of the game's own to "Custom". `skyfireTuning(value)` is that cleaning by itself, and `SKYFIRE_WAVE_FOES` the foes it knows.
 
+## Shapestorm
+
+`shapestorm`: a twin-stick shooter in a square arena 6000 across, for one to four ships. An input is a move (`dx`, `dy`, up to `SHAPESTORM_SPEED` in any direction), an aim (`aim`, an angle in hundredths of a degree, or `SHAPESTORM_NO_AIM` to hold fire: the guns fire wherever you aim) and a bomb (on the press). The aim is turned into a direction by the physics core's exact `direction`, so every shot flies the same everywhere.
+
+Shapes warp in for a moment (they can't hurt or be hurt while they do) away from the ships: scattered, from all four corners, in a ring round a ship, or a well on its own. Every `SHAPESTORM_LEVEL_SECONDS` is a new level, with more of them, sooner, and faster.
+
+| Shape | What it does |
+| --- | --- |
+| Drifter | Wanders and bounces off the walls |
+| Chaser | Comes for the nearest ship, getting up to speed |
+| Dodger | Comes for you, and steps aside from a shot heading its way |
+| Splitter | Takes two hits, and breaks into three spinners |
+| Spinner | Wheels in fast |
+| Well | Stays put and pulls ships, shapes and shards in (`SHAPESTORM_WELL_REACH`); swallows the shapes that reach it, growing tougher, and bursts into eight spinners after twelve |
+
+Every shape brought down pays its worth times the pilot's multiplier and leaves a shard (a well, ten). A shard drifts to a stop, is drawn to a ship close by, and is gone after five seconds; each one picked up puts that pilot's multiplier up one, to ×99. Losing a ship halves it, and clears the shapes near where it went down. More guns come with the score (two side by side at 15,000, a spread of three at 60,000), and with `extras` an extra ship at 100,000, then each at two and a half times the last, and a bomb at 150,000, then each at three times the last. A bomb clears the arena for no points. The game is over when every ship is gone.
+
 ## Tower of Ryan
 
 The second, `bulwark` in code (its first name, kept the same way): a tower defence for one to four players (`packages/games/src/bulwark.ts`). Roads wind down a field of hexes from two or three ways in to one gate, different for every seed. Waves walk them on a clock, tougher each time, with a boss every tenth, and whatever reaches the gate costs a life. Five towers (Dart, Mortar, Frost, Tesla, Sniper), each with two upgrades, are built beside the roads from one bank that everyone shares. Sending the next wave early pays gold and points; gold left in the bank earns interest. Presets: Standard, Gentle, Grim, Last gate, Siege and Original. Its rules have a `mode`: `classic` (the default, and what rules saved before there were modes are), `siege`, or `original`.

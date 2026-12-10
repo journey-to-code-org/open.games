@@ -1,0 +1,143 @@
+// Shapestorm's own rules: the guns fire where you aim, shards put the multiplier up and losing a
+// ship halves it, a splitter breaks into spinners, a well pulls and swallows and bursts, a bomb
+// clears the arena for nothing, more guns come with the score, and the levels come with time.
+import { describe, expect, it } from "vitest";
+import { SHAPESTORM_FIELD, SHAPESTORM_LEVEL_SECONDS, SHAPESTORM_NO_AIM, SHAPESTORM_PRESETS, SHAPESTORM_SPEED, shapestorm, type ShapestormInput, type ShapestormState } from "../src/index.js";
+
+const STANDARD = SHAPESTORM_PRESETS[0]!;
+const still: ShapestormInput = { dx: 0, dy: 0, aim: SHAPESTORM_NO_AIM, bomb: false };
+const aim = (angle: number): ShapestormInput => ({ ...still, aim: angle });
+
+/** A game with nothing coming in for a long while, and the ship in the middle and hurtable. */
+function quiet(seats = 1): ShapestormState {
+  const s = shapestorm.newGame(STANDARD, seats, 1);
+  s.spawnCool = 1e9;
+  for (const p of s.pilots) p.ghost = 0;
+  return s;
+}
+function shape(s: ShapestormState, kind: "drifter" | "chaser" | "dodger" | "splitter" | "spinner" | "well", x: number, y: number) {
+  const hp = kind === "splitter" ? 2 : kind === "well" ? 14 : 1;
+  const r = { drifter: 170, chaser: 180, dodger: 190, splitter: 230, spinner: 110, well: 300 }[kind];
+  s.foes.push({ id: s.nextId++, kind, x, y, vx: 0, vy: 0, r, hp, max: hp, worth: kind === "well" ? 1000 : 50, t: 0, warp: 0, a: 0 });
+  return s.foes[s.foes.length - 1]!;
+}
+const kinds = (s: ShapestormState) => s.events.map((e) => e.kind);
+
+describe("Shapestorm", () => {
+  it("fits a diagonal to the ship's speed, and takes an aim or none", () => {
+    const input = shapestorm.input({ dx: 999, dy: 999, aim: 9000 });
+    expect(input.dx * input.dx + input.dy * input.dy).toBeLessThanOrEqual(SHAPESTORM_SPEED * SHAPESTORM_SPEED);
+    expect(input.aim).toBe(9000);
+    expect(shapestorm.input({ aim: 36000 }).aim).toBe(SHAPESTORM_NO_AIM);
+    expect(shapestorm.input({ aim: -5 }).aim).toBe(SHAPESTORM_NO_AIM);
+  });
+
+  it("fires where the ship aims, and only then", () => {
+    const s = quiet();
+    shapestorm.step(s, [still]);
+    expect(s.shots).toHaveLength(0);
+    shapestorm.step(s, [aim(0)]);
+    expect(s.shots).toHaveLength(1);
+    expect(s.shots[0]!.vx).toBeGreaterThan(0);
+    expect(s.shots[0]!.vy).toBe(0);
+    const t = quiet();
+    shapestorm.step(t, [aim(9000)]);
+    expect(t.shots[0]!.vy).toBeGreaterThan(0);
+    expect(t.shots[0]!.vx).toBe(0);
+  });
+
+  it("pays for a shape by the multiplier, and the shard it leaves puts the multiplier up", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    p.mult = 3;
+    shape(s, "drifter", p.x + 600, p.y).t = 2; // wandering, not about to turn
+    for (let i = 0; i < 20 && s.foes.length; i++) shapestorm.step(s, [aim(0)]);
+    expect(s.foes).toHaveLength(0);
+    expect(p.score).toBe(150);
+    expect(s.shards).toHaveLength(1);
+    for (let i = 0; i < 60 && s.shards.length; i++) shapestorm.step(s, [still]);
+    expect(s.shards).toHaveLength(0);
+    expect(p.mult).toBe(4);
+  });
+
+  it("breaks a splitter into three spinners", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    shape(s, "splitter", p.x + 1200, p.y);
+    for (let i = 0; i < 30 && !kinds(s).includes("boom"); i++) shapestorm.step(s, [aim(0)]);
+    expect(s.foes.filter((f) => f.kind === "spinner")).toHaveLength(3);
+  });
+
+  it("halves the multiplier when a ship is lost, and clears what was near it", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    p.mult = 10;
+    shape(s, "chaser", p.x, p.y);
+    shape(s, "drifter", 200, 200);
+    shapestorm.step(s, [still]);
+    expect(kinds(s)).toContain("down");
+    expect(p.lives).toBe(STANDARD.lives - 1);
+    expect(p.mult).toBe(5);
+    expect(s.foes.map((f) => f.kind)).toEqual(["drifter"]);
+  });
+
+  it("pulls ships and shapes into a well, which swallows them and bursts", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    p.x = 1000;
+    p.y = 3000;
+    const well = shape(s, "well", 2500, 3000);
+    shapestorm.step(s, [still]);
+    expect(p.x).toBeGreaterThan(1000);
+    for (let i = 0; i < 12; i++) {
+      const d = shape(s, "drifter", 2500, 3000);
+      d.t = 2; // not about to turn
+    }
+    shapestorm.step(s, [still]);
+    expect(kinds(s)).toContain("burst");
+    expect(well.hp).toBe(0);
+    expect(s.foes.filter((f) => f.kind === "spinner").length).toBe(8);
+  });
+
+  it("clears the arena with a bomb, for no points, once a press", () => {
+    const s = quiet();
+    const p = s.pilots[0]!;
+    for (let i = 0; i < 5; i++) shape(s, "drifter", 500 + i * 400, 500);
+    shapestorm.step(s, [{ ...still, bomb: true }]);
+    expect(s.foes).toHaveLength(0);
+    expect(p.score).toBe(0);
+    expect(p.bombs).toBe(STANDARD.bombs - 1);
+    shapestorm.step(s, [{ ...still, bomb: true }]);
+    expect(p.bombs).toBe(STANDARD.bombs - 1);
+  });
+
+  it("gives more guns with the score", () => {
+    const fired = (score: number) => {
+      const s = quiet();
+      s.pilots[0]!.score = score;
+      shapestorm.step(s, [aim(0)]);
+      return s.shots.length;
+    };
+    expect([fired(0), fired(15_000), fired(60_000)]).toEqual([1, 2, 3]);
+  });
+
+  it("goes up a level every half minute", () => {
+    const s = shapestorm.newGame(STANDARD, 1, 4);
+    for (let i = 0; i < 60 * SHAPESTORM_LEVEL_SECONDS; i++) {
+      s.pilots[0]!.ghost = 10;
+      shapestorm.step(s, [still]);
+    }
+    expect(s.level).toBe(2);
+    expect(shapestorm.view(s).stage).toBe("Level 2");
+    expect(shapestorm.view(s).field).toEqual(SHAPESTORM_FIELD);
+  });
+
+  it("brings shapes in where no ship is, warping in first", () => {
+    const s = shapestorm.newGame(STANDARD, 1, 9);
+    for (let i = 0; i < 70; i++) shapestorm.step(s, [still]);
+    expect(s.foes.length).toBeGreaterThan(0);
+    const p = s.pilots[0]!;
+    const fresh = s.foes.filter((f) => f.t <= 1);
+    for (const f of fresh) expect(Math.hypot(f.x - p.x, f.y - p.y)).toBeGreaterThan(1000);
+  });
+});
