@@ -126,7 +126,7 @@ These are `ArcadeGame`s, played in real time: see [arcade games](arcade-games.md
 | --- | --- | --- | --- | --- | --- |
 | Shitstorm | `skyfire` | 1 to 4 (1) |  | 4 | Dodge the bullets, chain the kills, beat your score |
 | Shapestorm | `shapestorm` | 1 to 4 (1) |  | 6 | Twin sticks, a neon arena, and shapes from every side |
-| Wizard Pinball | `pinball` | 1 to 4 (1) |  | 4 | Flippers, bumpers and a cauldron: spell WIZARD for multiball |
+| Iceberg Ahead! | `pinball` | 1 to 4 (1) |  | 4 | Pinball where you're the iceberg: sink the Titanic |
 | Tower of Ryan | `bulwark` | 1 to 4 (1) |  | 4 | Build towers, hold the road, send the next wave if you dare |
 | Chip Stack | `chipstack` | 1 to 4 (1) |  | 4 | Tap, buy, and stack as high as the clock allows |
 | Road to the Shootout | `pinkslips` | 1 to 4 (2) |  | 4 | Build a shitbox, line it up, and leave on the green |

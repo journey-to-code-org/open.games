@@ -1,4 +1,4 @@
-// Wizard Pinball: the table's rules, played out on its own physics.
+// Iceberg Ahead!: the table's rules, played out on its own physics.
 import { describe, expect, it } from "vitest";
 import { pinball, PINBALL_PRESETS, PINBALL_TABLE, type PinballInput, type PinballState } from "../src/index.js";
 
@@ -9,7 +9,7 @@ const kinds = (s: PinballState) => s.events.map((e) => e.kind);
 
 /** A ball put somewhere on the table, moving so. */
 function place(s: PinballState, x: number, y: number, vx = 0, vy = 0) {
-  s.balls = [{ id: s.nextId++, x: x * S, y: y * S, vx: vx * S, vy: vy * S, ready: false, held: 0, over: [], orbit: 0, skill: -1, still: 0 }];
+  s.balls = [{ id: s.nextId++, x: x * S, y: y * S, vx: vx * S, vy: vy * S, ready: false, held: 0, ramp: -1, rampTick: 0, over: [], orbit: 0, skill: -1, still: 0 }];
   return s.balls[0]!;
 }
 
@@ -22,7 +22,7 @@ function run(s: PinballState, input: PinballInput, ticks: number, until: (s: Pin
   return false;
 }
 
-describe("Wizard Pinball", () => {
+describe("Iceberg Ahead!", () => {
   it("launches the ball up the plunger lane, round the arch and into the table", () => {
     const s = pinball.newGame(STANDARD, 1, 1);
     expect(s.balls[0]!.ready).toBe(true);
@@ -56,10 +56,10 @@ describe("Wizard Pinball", () => {
     expect(run(s, idle, 240, (t) => kinds(t).includes("lost"))).toBe(true);
   });
 
-  it("drops a target when it's hit, and lights the cauldron when WIZARD is spelt", () => {
+  it("drops a target when it's hit, and lights the breach when ICEBERG is spelt", () => {
     const s = pinball.newGame(STANDARD, 1, 1);
-    s.down = [true, true, true, true, true, false];
-    const d = PINBALL_TABLE.targets[5]!;
+    s.down = [true, true, true, true, true, true, false];
+    const d = PINBALL_TABLE.targets[6]!;
     // At the D, from the left.
     place(s, d.a[0] - 400, (d.a[1] + d.b[1]) / 2, 300, 0);
     run(s, idle, 10, (t) => kinds(t).includes("spelt"));
@@ -70,17 +70,20 @@ describe("Wizard Pinball", () => {
     expect(s.scores[0]).toBeGreaterThanOrEqual(10_000);
   });
 
-  it("starts a three-ball multiball when a ball drops into the lit cauldron, and pays a jackpot there in it", () => {
+  it("starts Sink the Titanic!, a three-ball multiball, when a ball drops into the lit breach, with a super jackpot there after both ramps", () => {
     const s = pinball.newGame(STANDARD, 1, 1);
     s.lit = true;
     s.spelt = 1;
-    const c = PINBALL_TABLE.cauldron;
+    const c = PINBALL_TABLE.breach;
     place(s, c.x, c.y - 300, 0, 60);
     run(s, idle, 20, (t) => kinds(t).includes("multiball"));
     expect(s.multiball).toBe(true);
     expect(s.balls).toHaveLength(3);
     expect(s.lit).toBe(false);
-    // Another ball into it while it's on: a jackpot.
+    expect(s.rampLit).toEqual([true, true]);
+    // Both ramps' jackpots taken: the breach is a super jackpot.
+    s.rampLit = [false, false];
+    s.superLit = true;
     const third = s.balls.find((b) => b.held === 0 && !b.ready)!;
     third.x = c.x * S;
     third.y = (c.y - 300) * S;
@@ -88,7 +91,49 @@ describe("Wizard Pinball", () => {
     third.vy = 60 * S;
     s.balls = s.balls.filter((b) => b === third || b.held > 0);
     s.balls.forEach((b) => b !== third && (b.held = 500));
-    expect(run(s, idle, 20, (t) => kinds(t).includes("jackpot"))).toBe(true);
+    expect(run(s, idle, 20, (t) => kinds(t).includes("super"))).toBe(true);
+    expect(s.rampLit).toEqual([true, true]);
+  });
+
+  it("rides a ball going up a ramp fast enough over the table and down to the other flipper's inlane, and turns back a slow one", () => {
+    const s = pinball.newGame(STANDARD, 1, 1);
+    const ramp = PINBALL_TABLE.ramps[0]!;
+    const mid = (ramp.mouth.x1 + ramp.mouth.x2) / 2;
+    const ball = place(s, mid, ramp.mouth.y2 + 250, 0, -400);
+    expect(run(s, idle, 5, () => ball.ramp === 0)).toBe(true);
+    // Up in the air on the way: its height is in the view.
+    run(s, idle, 30);
+    const seen = pinball.view(s).things.find((t) => t.kind === "ball")!;
+    expect(seen.mark).toBe("ramp");
+    expect(seen.level).toBeGreaterThan(300);
+    expect(run(s, idle, ramp.ticks, (t) => kinds(t).includes("ramp"))).toBe(true);
+    expect(ball.ramp).toBe(-1);
+    expect(ball.x / S).toBe(ramp.exit.x);
+    expect(s.water).toBe(8);
+    // The other ramp straight after: a combo.
+    const other = PINBALL_TABLE.ramps[1]!;
+    const again = place(s, (other.mouth.x1 + other.mouth.x2) / 2, other.mouth.y2 + 250, 0, -400);
+    run(s, idle, other.ticks + 10, (t) => kinds(t).includes("ramp"));
+    expect(s.rampCombo).toBe(2);
+    void again;
+    // Too slow: it meets the back of the mouth and comes out again.
+    const slow = place(s, mid, ramp.mouth.y2 + 200, 0, -150);
+    run(s, idle, 40);
+    expect(slow.ramp).toBe(-1);
+    expect(slow.y / S).toBeGreaterThan(ramp.mouth.y1);
+  });
+
+  it("sinks the ship when the water's full: a big award, and the first time an extra ball", () => {
+    const s = pinball.newGame(STANDARD, 1, 1);
+    s.water = 95;
+    const c = PINBALL_TABLE.breach;
+    place(s, c.x, c.y - 300, 0, 60);
+    run(s, idle, 20, (t) => kinds(t).includes("sunk"));
+    expect(kinds(s)).toContain("sunk");
+    expect(s.sunk).toBe(1);
+    expect(s.extra[0]).toBe(1);
+    expect(s.water).toBe(0);
+    expect(s.scores[0]).toBeGreaterThanOrEqual(100_000);
   });
 
   it("turns the bonus multiplier up when all three top lanes are lit, and moves the lit lanes with the flippers", () => {
@@ -177,6 +222,6 @@ describe("Wizard Pinball", () => {
     }
     // Three balls, kept up the best part of a minute between them at the least (they average over a minute each).
     expect(s.tick).toBeGreaterThan(60 * 45);
-    for (const k of ["bumper", "sling", "target", "lane", "flip"]) expect(seen.has(k), k).toBe(true);
+    for (const k of ["bumper", "sling", "target", "lane", "flip", "spin"]) expect(seen.has(k), k).toBe(true);
   });
 });
