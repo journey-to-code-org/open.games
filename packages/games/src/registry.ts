@@ -83,6 +83,7 @@ import { miniGolf } from "./minigolf.js";
 import { bowling } from "./bowling.js";
 import { skyfire } from "./skyfire.js";
 import { shapestorm } from "./shapestorm.js";
+import { pinball } from "./pinball.js";
 import { bulwark } from "./bulwark.js";
 import { chipStack } from "./chipstack.js";
 import { pinkSlips } from "./pinkslips.js";
@@ -130,7 +131,7 @@ export const isFieldGame = (id: unknown): id is FieldGameId => FIELD_GAMES.some(
  * tick where a `TableGame` has a move. They are not in `KIT_GAMES`: a room that takes turns cannot
  * run them.
  */
-export const ARCADE_GAMES: ArcadeGame<any, any, any>[] = [skyfire, shapestorm, bulwark, chipStack, pinkSlips, airHockey, zubraQuest, delbiesCounter];
+export const ARCADE_GAMES: ArcadeGame<any, any, any>[] = [skyfire, shapestorm, pinball, bulwark, chipStack, pinkSlips, airHockey, zubraQuest, delbiesCounter];
 export const arcadeGame = (id: unknown): ArcadeGame<any, any, any> | undefined => ARCADE_GAMES.find((g) => g.id === id);
 export const isArcadeGame = (id: unknown): id is ArcadeGameId => ARCADE_GAMES.some((g) => g.id === id);
 
