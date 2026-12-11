@@ -20,7 +20,7 @@ describe("categories", () => {
     expect(kitGame("bowling")!.category).toBe("sports");
     expect(gamesIn("words").map((g) => g.id)).toEqual(["secretword", "anagrams", "hangman", "wordhunt", "crisscross"]);
     expect(gamesIn("party").map((g) => g.id)).toEqual(["drawguess", "readtheroom", "telephone"]);
-    expect(gamesIn("arcade").map((g) => g.id)).toEqual(["overthehill", "skyfire", "shapestorm", "bulwark", "chipstack", "pinkslips", "airhockey", "zubraquest", "counter", "delbies"]);
+    expect(gamesIn("arcade").map((g) => g.id)).toEqual(["overthehill", "skyfire", "shapestorm", "pinball", "bulwark", "chipstack", "pinkslips", "airhockey", "zubraquest", "counter", "delbies"]);
   });
 
   it("refuses a category it doesn't know", () => {
