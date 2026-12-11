@@ -1,7 +1,9 @@
-// Wizard Pinball: the arcade's pinball table. One ball at a time down a wizard's table: two
-// flippers, three pop bumpers, two slingshots, the six drop targets that spell WIZARD, three
-// rollover lanes at the top, an orbit round the top, and the cauldron in the middle, which locks a
-// ball and, with WIZARD spelt, starts a three-ball multiball.
+// Iceberg Ahead!: the arcade's pinball table, where you're the iceberg and the Titanic is what you
+// sink. Two flippers, three pop bumpers (floes of ice), two slingshots, two ramps the ball rides up
+// and over the table, a spinner up the left orbit, the seven drop targets that spell ICEBERG, three
+// S-O-S lanes at the top, and the breach in the ship's hull in the middle: a kick-out that, with
+// ICEBERG spelt, starts "Sink the Titanic!", a three-ball multiball with jackpots up the ramps.
+// Everything you hit lets water into the ship; fill her up and she goes down, for a big award.
 //
 // Up to four play it, taking turns a ball each, as at a real machine: player one's first ball,
 // player two's, and round again. Only the player up has controls that do anything.
@@ -14,6 +16,8 @@
 // field unit, and a tick is played in eight parts, so a fast ball cannot pass through a flipper.
 // Angles are hundredths of a degree, turned into directions by the physics package's table (no
 // `Math.sin`), and a step uses only addition, multiplication, division, `Math.sqrt` and rounding.
+// A ball on a ramp leaves the playfield's physics and rides the ramp's path, a step along it a
+// tick, to come down where the ramp comes down.
 import type { PlayStyle } from "@journey-to-code/rules";
 import { direction } from "@journey-to-code/physics";
 import type { ArcadeEvent, ArcadeGame, ArcadeSummary, ArcadeThing, ArcadeView } from "./arcade.js";
@@ -51,7 +55,7 @@ export interface PinballBumper {
   y: number;
   r: number;
 }
-/** A drop target: a short wall that drops when hit, one letter of WIZARD. */
+/** A drop target: a short wall that drops when hit, one letter of ICEBERG. */
 export interface PinballTarget {
   letter: string;
   a: [number, number];
@@ -97,6 +101,58 @@ const ARCH: [number, number][] = [
   [5700, 2000],
 ];
 
+/**
+ * A ramp: its mouth on the playfield (a ball going up into it fast enough rides it), the path it
+ * rides (x, y and height, field units), how many ticks the ride takes, and where it comes down, and
+ * how fast.
+ */
+export interface PinballRamp {
+  side: "left" | "right";
+  mouth: { x1: number; x2: number; y1: number; y2: number };
+  path: [number, number, number][];
+  ticks: number;
+  exit: { x: number; y: number; vx: number; vy: number };
+}
+
+const RAMPS: PinballRamp[] = [
+  {
+    side: "left",
+    mouth: { x1: 1300, x2: 1800, y1: 3750, y2: 4300 },
+    path: [
+      [1550, 4000, 0],
+      [1550, 2700, 420],
+      [1720, 1750, 760],
+      [2750, 1480, 880],
+      [3850, 1700, 820],
+      [4800, 2300, 700],
+      [5050, 4600, 520],
+      [4700, 6300, 220],
+      [4190, 6900, 0],
+    ],
+    ticks: 80,
+    exit: { x: 4190, y: 6900, vx: 0, vy: 140 },
+  },
+  {
+    side: "right",
+    mouth: { x1: 3700, x2: 4200, y1: 3750, y2: 4300 },
+    path: [
+      [3950, 4000, 0],
+      [3950, 2700, 480],
+      [3780, 1700, 880],
+      [2750, 1560, 1060],
+      [1650, 1760, 940],
+      [700, 2300, 780],
+      [450, 4600, 560],
+      [800, 6300, 240],
+      [1310, 6900, 0],
+    ],
+    ticks: 80,
+    exit: { x: 1310, y: 6900, vx: 0, vy: 140 },
+  },
+];
+/** How fast a ball must be going up into a ramp's mouth to ride it, a tick. */
+const RAMP_SPEED = 250;
+
 /** The table as it's built: what doesn't move. The screen draws it from here. */
 export const PINBALL_TABLE = {
   walls: [
@@ -131,29 +187,40 @@ export const PINBALL_TABLE = {
     wall(mirror(1550), 7100, mirror(1900), 8250, 60, { kick: 230, rubber: true, sling: "right" }),
     ...pair(1550, 7100, 1550, 7850, 40),
     ...pair(1550, 7850, 1900, 8250, 40),
+    // The ramps' mouths: two sides and a back the ball meets if it's too slow to go up.
+    ...RAMPS.flatMap((ramp) => [
+      wall(ramp.mouth.x1, ramp.mouth.y2, ramp.mouth.x1, ramp.mouth.y1, 40),
+      wall(ramp.mouth.x2, ramp.mouth.y2, ramp.mouth.x2, ramp.mouth.y1, 40),
+      wall(ramp.mouth.x1, ramp.mouth.y1, ramp.mouth.x2, ramp.mouth.y1, 30),
+    ]),
     // The rollover lanes' guides at the top.
     ...[1750, 2400, 3100, 3750].map((x) => wall(x, 700, x, 1250, 50, { rubber: true })),
   ] as PinballWall[],
   bumpers: [
-    { x: 2050, y: 2550, r: 300 },
-    { x: 3450, y: 2550, r: 300 },
-    { x: 2750, y: 3350, r: 300 },
+    { x: 2200, y: 2350, r: 280 },
+    { x: 3300, y: 2350, r: 280 },
+    { x: 2750, y: 3050, r: 280 },
   ] as PinballBumper[],
   targets: [
-    { letter: "W", a: [730, 4750], b: [730, 5200] },
-    { letter: "I", a: [730, 5250], b: [730, 5700] },
-    { letter: "Z", a: [730, 5750], b: [730, 6200] },
-    { letter: "A", a: [4770, 4750], b: [4770, 5200] },
-    { letter: "R", a: [4770, 5250], b: [4770, 5700] },
-    { letter: "D", a: [4770, 5750], b: [4770, 6200] },
+    { letter: "I", a: [730, 4750], b: [730, 5200] },
+    { letter: "C", a: [730, 5250], b: [730, 5700] },
+    { letter: "E", a: [730, 5750], b: [730, 6200] },
+    { letter: "B", a: [4770, 4600], b: [4770, 4980] },
+    { letter: "E", a: [4770, 5000], b: [4770, 5380] },
+    { letter: "R", a: [4770, 5400], b: [4770, 5780] },
+    { letter: "G", a: [4770, 5800], b: [4770, 6180] },
   ] as PinballTarget[],
+  /** The S-O-S lanes. */
   lanes: [
     { x: 2075, y: 1000 },
     { x: 2750, y: 1000 },
     { x: 3425, y: 1000 },
   ] as PinballLane[],
-  /** The cauldron: a hole that holds the ball, then kicks it out. */
-  cauldron: { x: 2750, y: 5300, r: 230 },
+  /** The breach in the ship's hull: a hole that holds the ball, then kicks it out. */
+  breach: { x: 2750, y: 5300, r: 230 },
+  /** The spinner, up the left orbit: a ball through it spins it, faster for a faster ball. */
+  spinner: { x: 450, y: 3100, r: 240 },
+  ramps: RAMPS,
   /** Where the orbit is counted: high on the left, then high on the right. */
   orbit: { left: { x: 450, y: 2600 }, right: { x: 5050, y: 2600 }, r: 260 },
   flippers: [
@@ -166,7 +233,9 @@ export const PINBALL_TABLE = {
 
 const FLIP_UP = 2800;
 const FLIP_DOWN = 900;
-const LETTERS = "WIZARD";
+const LETTERS = "ICEBERG";
+/** The water the ship takes on for each thing, out of 100: full, and she sinks. */
+const WATER = { ramp: 8, breach: 12, target: 2, spinner: 1 };
 
 // ---- Rules ---------------------------------------------------------------------------------------
 
@@ -207,15 +276,18 @@ export interface PinballBall {
   vy: number;
   /** On the plunger, waiting. */
   ready: boolean;
-  /** Held in the cauldron: ticks left. */
+  /** Held in the breach: ticks left. */
   held: number;
+  /** Riding a ramp: which, and ticks along it (-1: not on one). */
+  ramp: number;
+  rampTick: number;
   /** Sensors it's over now (so each counts once a pass). */
   over: string[];
   /** Ticks since it last went through the left of the orbit (0: not lately). */
   orbit: number;
   /** The top lane the skill shot asks for, still to come (-1: none). */
   skill: number;
-  /** Ticks it has hardly moved (not on the plunger, in the cauldron or on a flipper). */
+  /** Ticks it has hardly moved (not on the plunger, in the breach, on a ramp or on a flipper). */
   still: number;
 }
 
@@ -238,12 +310,22 @@ export interface PinballState {
   flippers: { angle: number; turn: number }[];
   /** The plunger's pull, 0 to 100. */
   pull: number;
-  /** Drop targets down (WIZARD, in order). */
+  /** Drop targets down (ICEBERG, in order). */
   down: boolean[];
-  /** Times WIZARD has been spelt this game, by the player up. */
+  /** Times ICEBERG has been spelt this game. */
   spelt: number;
-  /** The cauldron lit for multiball. */
+  /** The breach lit for multiball. */
   lit: boolean;
+  /** Water the ship has taken on, out of 100, and how many times she's gone down this game. */
+  water: number;
+  sunk: number;
+  /** In multiball: each ramp lit for a jackpot; both taken, and the breach is a super jackpot. */
+  rampLit: boolean[];
+  superLit: boolean;
+  /** The last ramp made, and when: the other one soon after is a combo. */
+  lastRamp: number;
+  lastRampAt: number;
+  rampCombo: number;
   /** Top lanes lit. */
   lanes: boolean[];
   bonusX: number;
@@ -294,7 +376,7 @@ function banner(s: PinballState, text: string, seconds = 2) {
 /** A new ball on the plunger for the player up. */
 function serve(s: PinballState) {
   const { x, y } = PINBALL_TABLE.plunger;
-  s.balls.push({ id: s.nextId++, x: x * S, y: y * S, vx: 0, vy: 0, ready: true, held: 0, over: [], orbit: 0, skill: -1, still: 0 });
+  s.balls.push({ id: s.nextId++, x: x * S, y: y * S, vx: 0, vy: 0, ready: true, held: 0, ramp: -1, rampTick: 0, over: [], orbit: 0, skill: -1, still: 0 });
   s.pull = 0;
 }
 
@@ -416,13 +498,49 @@ function collide(s: PinballState, ball: PinballBall, part: number) {
   });
 }
 
-/** WIZARD spelt: the cauldron lit for multiball, the targets back up. */
+/** ICEBERG spelt: the breach lit for multiball, the targets back up. */
 function spelt(s: PinballState) {
   s.spelt++;
   s.lit = true;
   s.down = s.down.map(() => false);
-  award(s, 10_000 * s.spelt, PINBALL_TABLE.cauldron.x, PINBALL_TABLE.cauldron.y, "spelt", { text: "WIZARD" });
-  banner(s, "WIZARD! Cauldron lit");
+  award(s, 10_000 * s.spelt, PINBALL_TABLE.breach.x, PINBALL_TABLE.breach.y, "spelt", { text: "ICEBERG" });
+  banner(s, "ICEBERG AHEAD! Hit the breach");
+}
+
+/** Water into the ship; full, and she goes down: a big award, and the first time, an extra ball. */
+function flood(s: PinballState, much: number) {
+  if (s.tilted) return;
+  s.water += much;
+  if (s.water < 100) return;
+  s.water = 0;
+  s.sunk++;
+  const worth = 100_000 * s.sunk;
+  award(s, worth, 2750, 5300, "sunk", { amount: worth, text: "She's going down!" });
+  banner(s, s.sunk === 1 ? "TITANIC SUNK! Extra ball" : "TITANIC SUNK!", 3);
+  if (s.sunk === 1) s.extra[s.up] = s.extra[s.up]! + 1;
+}
+
+/** A ball up a ramp: its points, a combo with the other ramp, the water, and in multiball a jackpot. */
+function rampMade(s: PinballState, i: number) {
+  const ramp = PINBALL_TABLE.ramps[i]!;
+  const [x, y] = ramp.path[3]!;
+  s.rampCombo = s.lastRamp >= 0 && s.lastRamp !== i && s.tick - s.lastRampAt < RATE * 5 ? s.rampCombo + 1 : 1;
+  s.lastRamp = i;
+  s.lastRampAt = s.tick;
+  const worth = 5000 * s.rampCombo;
+  award(s, worth, x, y, "ramp", { amount: worth, level: s.rampCombo, text: s.rampCombo > 1 ? `Ramp combo ×${s.rampCombo}` : ramp.side === "left" ? "Iceberg ramp" : "Funnel ramp" });
+  s.bonus += 1500;
+  flood(s, WATER.ramp);
+  if (s.multiball && s.rampLit[i]) {
+    s.rampLit[i] = false;
+    const jackpot = 25_000 * Math.max(1, s.spelt);
+    award(s, jackpot, x, y, "jackpot", { amount: jackpot, text: "Jackpot!" });
+    banner(s, "Jackpot!");
+    if (s.rampLit.every((lit) => !lit)) {
+      s.superLit = true;
+      banner(s, "Super jackpot at the breach!");
+    }
+  }
 }
 
 // ---- A tick --------------------------------------------------------------------------------------
@@ -467,9 +585,31 @@ function sensors(s: PinballState, ball: PinballBall) {
   }
   // The skill shot only counts on the way in.
   if (ball.skill >= 0 && by > 2600 && bx < 5300) ball.skill = -1;
-  // The cauldron: a slow-enough ball (or any, coming straight down onto it) drops in.
-  const c = T.cauldron;
-  if (ball.held === 0 && near(c.x, c.y, c.r - 80)) {
+  // The spinner, up the left orbit: spun by a ball through it, faster for a faster ball.
+  const sp = T.spinner;
+  if (near(sp.x, sp.y, sp.r)) {
+    now.push("spinner");
+    if (!ball.over.includes("spinner")) {
+      const spins = clamp(rnd(Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy) / S / 25), 1, 30);
+      award(s, 100 * spins, sp.x, sp.y, "spin", { amount: spins });
+      s.bonus += 20 * spins;
+      flood(s, WATER.spinner);
+    }
+  }
+  // A ramp's mouth: in going up fast enough, and the ball rides it; too slow, and it meets the back.
+  T.ramps.forEach((ramp, i) => {
+    const m = ramp.mouth;
+    if (bx > m.x1 + 120 && bx < m.x2 - 120 && by > m.y1 + 40 && by < m.y2 && ball.vy < -RAMP_SPEED * S) {
+      ball.ramp = i;
+      ball.rampTick = 0;
+      ball.vx = 0;
+      ball.vy = 0;
+      say(s, "ramp-up", bx, by, { level: i });
+    }
+  });
+  // The breach in the hull: a slow-enough ball drops in.
+  const c = T.breach;
+  if (ball.held === 0 && ball.ramp < 0 && near(c.x, c.y, c.r - 80)) {
     const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy) / S;
     if (speed < 300) {
       ball.held = RATE + RATE / 2;
@@ -477,24 +617,30 @@ function sensors(s: PinballState, ball: PinballBall) {
       ball.y = c.y * S;
       ball.vx = 0;
       ball.vy = 0;
-      if (s.multiball) {
-        const jackpot = 50_000 * s.spelt;
-        award(s, jackpot, c.x, c.y, "jackpot", { text: "Jackpot!", amount: jackpot });
-        banner(s, "Jackpot!");
-      } else if (s.lit) {
+      flood(s, WATER.breach);
+      if (s.multiball && s.superLit) {
+        s.superLit = false;
+        s.rampLit = s.rampLit.map(() => true);
+        const jackpot = 100_000 * Math.max(1, s.spelt);
+        award(s, jackpot, c.x, c.y, "super", { text: "Super jackpot!", amount: jackpot });
+        banner(s, "SUPER JACKPOT!");
+      } else if (s.multiball) award(s, 5000, c.x, c.y, "breach");
+      else if (s.lit) {
         s.lit = false;
         s.multiball = true;
-        award(s, 20_000, c.x, c.y, "multiball", { text: "Multiball!" });
-        banner(s, "Multiball!", 3);
-        // Two more balls: one up the plunger lane, one out of the cauldron after this one.
+        s.rampLit = s.rampLit.map(() => true);
+        s.superLit = false;
+        award(s, 20_000, c.x, c.y, "multiball", { text: "Sink the Titanic!" });
+        banner(s, "SINK THE TITANIC!", 3);
+        // Two more balls: one up the plunger lane, one out of the breach after this one.
         for (let i = 0; i < 2; i++) {
           const { x, y } = T.plunger;
-          const more: PinballBall = { id: s.nextId++, x: (i ? c.x : x) * S, y: (i ? c.y : y) * S, vx: 0, vy: 0, ready: false, held: i ? RATE * 2 + RATE / 2 : 0, over: [], orbit: 0, skill: -1, still: 0 };
+          const more: PinballBall = { id: s.nextId++, x: (i ? c.x : x) * S, y: (i ? c.y : y) * S, vx: 0, vy: 0, ready: false, held: i ? RATE * 2 + RATE / 2 : 0, ramp: -1, rampTick: 0, over: [], orbit: 0, skill: -1, still: 0 };
           if (!i) more.vy = -rnd(620 * S);
           s.balls.push(more);
         }
         s.saveLeft = Math.max(s.saveLeft, RATE * 12);
-      } else award(s, 5000, c.x, c.y, "cauldron");
+      } else award(s, 5000, c.x, c.y, "breach");
       s.bonus += 2000;
     }
   }
@@ -510,14 +656,18 @@ function endOfBall(s: PinballState) {
   }
   say(s, "drain", 2750, 9800, { seat: s.up });
   s.played[s.up] = s.played[s.up]! + 1;
-  // Bonus multiplier, lanes, lit cauldron and the tilt go with the ball; the targets stay down.
+  // Bonus multiplier, lanes and the tilt go with the ball; the targets, the lit breach and the water stay.
   s.bonus = 0;
   s.bonusX = 1;
   s.lanes = s.lanes.map(() => false);
   s.tilted = false;
   s.tiltMeter = 0;
   s.multiball = false;
+  s.superLit = false;
+  s.rampLit = s.rampLit.map(() => false);
   s.combo = 0;
+  s.rampCombo = 0;
+  s.lastRamp = -1;
   // An extra ball: the same player again.
   if (s.extra[s.up]! > 0) {
     s.extra[s.up] = s.extra[s.up]! - 1;
@@ -540,12 +690,22 @@ function endOfBall(s: PinballState) {
     }
     if (next !== s.up || s.seats > 1) {
       s.up = next;
-      // Each player's own targets and lit cauldron come back with them, as on a real machine? Kept simple: the table's stay as they are.
     }
     s.ball = s.played[s.up]! + 1;
     banner(s, s.seats > 1 ? `${who(s.up)}: ball ${s.ball}` : `Ball ${s.ball}`);
   }
   s.pause = RATE;
+}
+
+/** Where along a ramp's path a ball is, `at` from 0 (its mouth) to 1 (where it comes down): x, y and height. */
+export function rampAt(ramp: PinballRamp, at: number): [number, number, number] {
+  const path = ramp.path;
+  const f = clamp(at, 0, 1) * (path.length - 1);
+  const i = Math.min(path.length - 2, Math.floor(f));
+  const k = f - i;
+  const a = path[i]!;
+  const b = path[i + 1]!;
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 }
 
 function step(s: PinballState, inputs: readonly (PinballInput | null | undefined)[]) {
@@ -622,7 +782,7 @@ function step(s: PinballState, inputs: readonly (PinballInput | null | undefined
     });
     for (const ball of s.balls) {
       if (ball.ready) continue;
-      if (ball.held > 0) continue;
+      if (ball.held > 0 || ball.ramp >= 0) continue;
       ball.vy += gravity;
       const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
       if (speed > fast) {
@@ -638,7 +798,7 @@ function step(s: PinballState, inputs: readonly (PinballInput | null | undefined
       for (let j = i + 1; j < s.balls.length; j++) {
         const a = s.balls[i]!;
         const b = s.balls[j]!;
-        if (a.ready || b.ready || a.held || b.held) continue;
+        if (a.ready || b.ready || a.held || b.held || a.ramp >= 0 || b.ramp >= 0) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const d2 = dx * dx + dy * dy;
@@ -669,14 +829,31 @@ function step(s: PinballState, inputs: readonly (PinballInput | null | undefined
     ball.y = rnd(ball.y);
     ball.vx = rnd(ball.vx);
     ball.vy = rnd(ball.vy);
+    // On a ramp: along it, and off the end onto the inlane it comes down to.
+    if (ball.ramp >= 0) {
+      const ramp = PINBALL_TABLE.ramps[ball.ramp]!;
+      const [x, y] = rampAt(ramp, ++ball.rampTick / ramp.ticks);
+      ball.x = rnd(x * S);
+      ball.y = rnd(y * S);
+      if (ball.rampTick >= ramp.ticks) {
+        const done = ball.ramp;
+        ball.ramp = -1;
+        ball.x = ramp.exit.x * S;
+        ball.y = ramp.exit.y * S;
+        ball.vx = ramp.exit.vx * S;
+        ball.vy = ramp.exit.vy * S;
+        rampMade(s, done);
+      }
+      continue;
+    }
     if (ball.held > 0) {
-      // Held in the cauldron, then kicked out.
+      // Held in the breach, then kicked out.
       if (--ball.held === 0) {
         // Down toward the left flipper, never quite the same way, as a real kick-out feeds a flipper.
         const spread = Math.floor(nextRandom(s)() * 60) - 30;
         ball.vx = (-45 + spread) * S;
         ball.vy = 150 * S;
-        ball.y += (PINBALL_TABLE.cauldron.r + 40) * S;
+        ball.y += (PINBALL_TABLE.breach.r + 40) * S;
         say(s, "kick", ball.x / S, ball.y / S);
       }
       continue;
@@ -725,11 +902,17 @@ const TONES = ["blue", "red", "green", "gold"];
 function view(s: PinballState): ArcadeView {
   const T = PINBALL_TABLE;
   const things: ArcadeThing[] = [];
-  for (const ball of s.balls) things.push({ id: 1000 + ball.id, kind: "ball", x: unit(ball.x), y: unit(ball.y), r: PINBALL_BALL, tone: "silver", ...(ball.held ? { mark: "held" } : {}) });
+  // A ball, with its height off the playfield (`level`) while it rides a ramp.
+  for (const ball of s.balls) {
+    const ramp = ball.ramp >= 0 ? T.ramps[ball.ramp]! : null;
+    const lift = ramp ? rnd(rampAt(ramp, ball.rampTick / ramp.ticks)[2]) : 0;
+    things.push({ id: 1000 + ball.id, kind: "ball", x: unit(ball.x), y: unit(ball.y), r: PINBALL_BALL, tone: "silver", ...(ball.held ? { mark: "held" } : ramp ? { mark: "ramp", level: lift } : {}) });
+  }
   T.flippers.forEach((f, i) => things.push({ id: 10 + i, kind: "flipper", x: f.x, y: f.y, r: f.pivotR, core: f.tipR, range: f.length, angle: ((s.flippers[i]!.angle % 36000) + 36000) % 36000, tone: TONES[s.up % TONES.length]!, ...(s.tilted ? { ghost: true } : {}) }));
   T.targets.forEach((t, i) => things.push({ id: 20 + i, kind: "target", x: rnd((t.a[0] + t.b[0]) / 2), y: rnd((t.a[1] + t.b[1]) / 2), r: 225, label: t.letter, ...(s.down[i] ? { mark: "down" } : {}) }));
   T.lanes.forEach((l, i) => things.push({ id: 30 + i, kind: "lane", x: l.x, y: l.y, r: 110, ...(s.lanes[i] ? { mark: "lit" } : {}), ...(s.balls.some((b) => b.skill === i) ? { label: "skill" } : {}) }));
-  things.push({ id: 40, kind: "cauldron", x: T.cauldron.x, y: T.cauldron.y, r: T.cauldron.r, ...(s.lit ? { mark: "lit" } : s.multiball ? { mark: "jackpot" } : {}) });
+  things.push({ id: 40, kind: "breach", x: T.breach.x, y: T.breach.y, r: T.breach.r, level: s.water, ...(s.lit ? { mark: "lit" } : s.superLit ? { mark: "super" } : {}) });
+  T.ramps.forEach((ramp, i) => things.push({ id: 50 + i, kind: "ramp", x: rnd((ramp.mouth.x1 + ramp.mouth.x2) / 2), y: ramp.mouth.y2, r: 250, label: ramp.side, ...(s.multiball && s.rampLit[i] ? { mark: "jackpot" } : s.lastRamp >= 0 && s.lastRamp !== i && s.tick - s.lastRampAt < RATE * 5 ? { mark: "combo" } : {}) }));
   things.push({ id: 41, kind: "plunger", x: T.plunger.x, y: T.plunger.y + PINBALL_BALL, r: 120, level: s.pull });
   return {
     game: "pinball",
@@ -745,7 +928,7 @@ function view(s: PinballState): ArcadeView {
       lives: Math.max(0, s.rules.balls - s.played[seat]! - (seat === s.up && s.phase !== "over" ? 1 : 0)) + s.extra[seat]!,
       stats: [
         { key: "ball", label: "Ball", value: seat === s.up ? s.ball : Math.min(s.rules.balls, s.played[seat]! + 1), max: s.rules.balls },
-        ...(seat === s.up ? [{ key: "bonusx", label: "Bonus ×", value: s.bonusX, max: 5 }, { key: "tilt", label: "Tilt", value: s.tiltMeter, max: 100 }] : []),
+        ...(seat === s.up ? [{ key: "bonusx", label: "Bonus ×", value: s.bonusX, max: 5 }, { key: "water", label: "Water", value: s.water, max: 100 }, { key: "tilt", label: "Tilt", value: s.tiltMeter, max: 100 }] : []),
       ],
     })),
     score: Math.max(...s.scores),
@@ -795,7 +978,7 @@ function bot(s: PinballState, seat: number, style: PlayStyle, rand: () => number
   }
   // Each flipper: tried out on a copy of the table. Flip (or keep holding) when holding it for the
   // next ten ticks sends a ball near it back up the table; a worse player is slower to see it.
-  const near = s.balls.filter((b) => !b.ready && !b.held && b.y > 7000 * S && b.vy > -150 * S);
+  const near = s.balls.filter((b) => !b.ready && !b.held && b.ramp < 0 && b.y > 7000 * S && b.vy > -150 * S);
   if (near.length && !s.tilted) {
     const late = rand() < (1 - skill) * 0.45 + sloppy * 0.3;
     for (const f of T.flippers) {
@@ -848,11 +1031,11 @@ function normalize(rules: unknown): PinballRules {
 
 export const pinball: ArcadeGame<PinballRules, PinballState, PinballInput> = {
   id: "pinball",
-  name: "Wizard Pinball",
-  emoji: "🪄",
+  name: "Iceberg Ahead!",
+  emoji: "🧊",
   category: "arcade",
-  blurb: "Flippers, bumpers and a cauldron: spell WIZARD for multiball",
-  tagline: "A wizard's pinball table. Keep the ball up with the flippers, spell WIZARD on the drop targets, light the cauldron and sink a ball in it for multiball. Up to four take turns, a ball each.",
+  blurb: "Pinball where you're the iceberg: sink the Titanic",
+  tagline: "You're the iceberg, and the unsinkable ship is going down. Ride the ramps, spell ICEBERG, hit the breach in her hull for multiball, and fill her up with water. Up to four take turns, a ball each.",
   seats: { min: 1, max: 4, default: 1 },
   teams: false,
   presets: PINBALL_PRESETS,
@@ -874,8 +1057,9 @@ export const pinball: ArcadeGame<PinballRules, PinballState, PinballInput> = {
     return [
       `Each player has ${rules.balls === 1 ? "one ball" : `${rules.balls} balls`}; more than one player take turns, a ball each.`,
       rules.save ? `A ball that drains within ${rules.save} seconds of its launch comes back.` : "No ball save: a drained ball is gone.",
-      "Knock down all six drop targets to spell WIZARD and light the cauldron. Sink a ball in it, lit, for a three-ball multiball; in multiball the cauldron is a jackpot.",
-      "Roll through all three top lanes for the next bonus multiplier (up to ×5); the flippers move the lit lanes round. Shoot the orbit round the top, again and again, for a combo.",
+      "Knock down all seven drop targets to spell ICEBERG and light the breach in the ship's hull. Sink a ball in it, lit, for Sink the Titanic!: a three-ball multiball with a jackpot up each ramp, and a super jackpot at the breach once both are taken.",
+      "Shoot the two ramps, one after the other, for a combo. Everything lets water into the ship: fill her up and she goes down, for a big award (and the first time, an extra ball).",
+      "Roll through all three S-O-S lanes for the next bonus multiplier (up to ×5); the flippers move the lit lanes round. The spinner up the left orbit pays for every turn, and the orbit round the top, again and again, is a combo.",
       "Launch into the lane that's flashing for a skill shot.",
       rules.tilt ? "Nudge to save a ball, but nudge too often and the table tilts: the flippers go dead until the ball drains, and its bonus is lost." : "Nudge as much as you like: no tilt.",
     ];
@@ -917,6 +1101,13 @@ export const pinball: ArcadeGame<PinballRules, PinballState, PinballInput> = {
       was: Array.from({ length: count }, () => IDLE),
       combo: 0,
       comboAt: -1000,
+      water: 0,
+      sunk: 0,
+      rampLit: [false, false],
+      superLit: false,
+      lastRamp: -1,
+      lastRampAt: -1000,
+      rampCombo: 0,
       banner: { text: count > 1 ? `${who(0)}: ball 1` : "Ball 1", until: RATE * 2 },
       pause: 0,
       events: [],

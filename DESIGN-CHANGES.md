@@ -423,3 +423,12 @@ Asked for: "a pinball wizard game". Built as an original wizard-themed table, **
 - **The computer player tries its flips out** on a copy of the table, ten ticks ahead. Guessing from where the ball was, it drained 40% of balls down the middle; trying it out, almost none. A middling bot keeps a ball up a minute or more: steadier than people, so the Fast preset is there for anyone who finds Standard easy.
 - **The arcade contract**: an idle game must end, so a ball left on the plunger ten seconds is launched by the machine; and the seed must matter, so the pop bumpers' kick and the cauldron's kick-out vary a little by it, as real ones do.
 
+### Iceberg Ahead! (0.1.62): the pinball table again, with ramps, as the Titanic
+
+Asked for, after seeing Wizard Pinball: a tilted 3-D table, ramps, a spinner and more shots, and the theme of Sink the Titanic (a game a friend loves, where you're the icebergs), with the Titanic by name. Wizard Pinball never went out to the parlor, so the same game (`pinball`) is now this table.
+
+- **Two ramps** the ball rides up and over the table, crossing over each other at the top (the right one higher), each coming down on the other flipper's inlane, as real ramps come down onto a habitrail. Decided: a ball on a ramp leaves the playfield's physics and rides the ramp's path, a step a tick, rather than being bounced along a ramp's walls. That's how a real ramp behaves (the ball can't come off a habitrail) and it keeps a ramp's height out of the playfield's sums. A slow ball meets the back of the mouth and rolls out again, as a weak shot does.
+- **A spinner** up the left orbit, paying for every turn; **ICEBERG** on seven drop targets (I-C-E on the left, B-E-R-G on the right); **S-O-S** for the top lanes; the cauldron is now **the breach** in the ship's hull.
+- **Sink the Titanic!**, the multiball, has a jackpot up each ramp and, both taken, a super jackpot at the breach, the usual shape of a pinball multiball. **The water meter**: everything lets water into the ship (a ramp most, then the breach); full, and she goes down, for a big award and, the first time in a game, an extra ball. That gives a goal across balls that a good ball doesn't throw away.
+- The pop bumpers moved up and in, to make room for the ramps' mouths.
+
