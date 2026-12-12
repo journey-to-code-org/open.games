@@ -240,7 +240,11 @@ A game played with letters and words: Secret Word, Anagrams and Hangman.
    things can't be listed, and are described instead: a board whose word is traced from tile to
    touching tile (`trace` on the board: Word Hunt), tiles put from a seat's own `hand` on a board
    (`place`, checked by `placeAllows`: Criss-Crosswords), and strokes drawn on a `canvas`
-   (`strokeAllows`: Draw & Guess). And a question put to everyone at once and answered with a control
+   (`strokeAllows`, or `readStroke` in `apply`: Draw & Guess). A stroke may be a `fill` (one
+   point, the paint tipped in there), and the pen `CANVAS_ERASER` rubs out. A canvas may also take
+   reactions (`react`, sent as `{ type, emoji }`, and `reactions` thrown so far, each with an `id`
+   that goes up), a seat may be told something for itself alone (`whisper`: "so close!"), and a
+   drawing game can hand over its `gallery` of finished drawings at the end. And a question put to everyone at once and answered with a control
    is a `form` (`formAllows`: Read the Room): its `kind` says which control (a slider, a vote for a
    seat, a row of either-ors, a few short answers, a line of words, or stars for a list), and the
    table sends `{ type, ...answer }`. `question` is the question for everyone to see, answered or

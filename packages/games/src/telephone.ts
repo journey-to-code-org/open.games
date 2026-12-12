@@ -11,7 +11,7 @@
 // list of ideas, and draws a scribble.
 import type { PlayStyle } from "@journey-to-code/rules";
 import { clone, GameError, nextRandom, pickRandom, thinkFor, who, type BaseRules, type RuleField } from "./table.js";
-import { CANVAS_COLORS, CANVAS_SIZES, CANVAS_STROKES, STROKE_POINTS, type WordChain, type WordForm, type WordGame, type WordStroke, type WordView } from "./word.js";
+import { CANVAS_COLORS, CANVAS_SIZES, CANVAS_STROKES, readStroke, STROKE_POINTS, type WordChain, type WordForm, type WordGame, type WordStroke, type WordView } from "./word.js";
 
 /** Things to write when nothing comes to mind: anyone can draw them, and they go wrong nicely. */
 export const PASS_IDEAS: Record<"anything" | "thanksgiving", readonly string[]> = {
@@ -204,13 +204,9 @@ function apply(state: PassState, seat: number, move: PassMove): PassState {
     }
     case "stroke": {
       if (kind !== "draw") throw new GameError("This step isn't a drawing.");
-      const stroke = (move as { stroke?: Partial<WordStroke> }).stroke;
-      const points = stroke?.points;
-      if (!Array.isArray(points) || points.length < 2 || points.length % 2 || points.length > STROKE_POINTS * 2 || !points.every((n) => Number.isInteger(n) && n >= 0 && n <= 1000)) throw new GameError("That's not a line on the page.");
-      if (!Number.isInteger(stroke!.color) || stroke!.color! < 0 || stroke!.color! >= CANVAS_COLORS.length) throw new GameError("That's not one of the pens.");
-      if (!Number.isInteger(stroke!.size) || stroke!.size! < 0 || stroke!.size! >= CANVAS_SIZES.length) throw new GameError("That's not one of the pens.");
+      const stroke = readStroke((move as { stroke?: unknown }).stroke);
       if (s.sketch[seat]!.length >= CANVAS_STROKES) throw new GameError("The page is full: rub something out first.");
-      s.sketch[seat]!.push({ points: [...points], color: stroke!.color!, size: stroke!.size! });
+      s.sketch[seat]!.push(stroke);
       return s;
     }
     case "undo":

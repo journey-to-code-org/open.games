@@ -3,6 +3,11 @@
 import { describe, expect, it } from "vitest";
 import {
   CANVAS_COLORS,
+  CANVAS_ERASER,
+  CANVAS_REACTIONS,
+  CANVAS_SIZES,
+  hintsFor,
+  nearlyIt,
   CRISS_BONUS,
   CRISS_VALUES,
   DRAW_PROMPTS,
@@ -280,13 +285,96 @@ describe("Draw & Guess", () => {
 
   it("ends the drawing when its time has gone", () => {
     let s = chosen();
-    expect(drawGuess.deadline!(s)).toEqual({ seat: 0, after: 90_000, move: { type: "done" }, strict: true });
+    // HOUSE gives two letters away: a third of the way through, and two thirds; then the end.
+    expect(drawGuess.deadline!(s)).toEqual({ seat: 0, after: 30_000, move: { type: "hint" }, strict: true });
     s = drawGuess.apply(s, 0, { type: "stroke", stroke: LINE }, { elapsed: 60_000 });
     expect(drawGuess.deadline!(s)!.after).toBe(30_000);
+    expect(drawGuess.deadline!(s)!.move).toEqual({ type: "done" });
     s = drawGuess.apply(s, 1, { type: "guess", word: "boat" }, { elapsed: 31_000 });
     expect(s.phase).toBe("turn");
     expect(s.narration).toContain("Time's up");
     expect(() => drawGuess.apply(s, 0, { type: "stroke", stroke: LINE })).toThrow(GameError);
+  });
+});
+
+describe("Draw & Guess: hints, near misses, reactions, the gallery and the pens", () => {
+  const LINE = { points: [100, 100, 900, 900], color: 0, size: 1 };
+  const chosen = (seats = 3, rules = drawClassic): DrawGuessState => drawGuess.apply({ ...newDrawGuess(rules, seats, 1), offer: ["apple", "house", "snail"] }, 0, { type: "choose", index: 1 });
+  const out = (s: DrawGuessState, seat: number) => drawGuess.view(s, seat).boards[0]!.rows[0]!.filter((t) => !t.hidden);
+
+  it("gives letters away as the clock runs down, at the hint moves the table makes", () => {
+    let s = chosen();
+    expect(out(s, 1)).toEqual([]);
+    s = drawGuess.apply(s, 0, { type: "hint" }, { elapsed: 30_000 });
+    const one = out(s, 1);
+    expect(one).toHaveLength(1);
+    expect(one[0]!.tone).toBe("near");
+    expect("house").toContain(one[0]!.letter);
+    expect(drawGuess.view(s, 1).info).toContain("1 letter given away");
+    expect(() => drawGuess.apply(s, 1, { type: "hint" })).toThrow(/clock/);
+    s = drawGuess.apply(s, 0, { type: "hint" }, { elapsed: 30_000 });
+    expect(out(s, 1)).toHaveLength(2);
+    expect(drawGuess.deadline!(s)!.move).toEqual({ type: "done" });
+    // Never more than hintsFor gives.
+    expect([hintsFor("cat"), hintsFor("house"), hintsFor("elephant")]).toEqual([1, 2, 3]);
+  });
+
+  it("gives a letter for every six wrong guesses with no clock", () => {
+    let s = chosen(4, drawRelaxed);
+    expect(drawGuess.deadline!(s)).toBeNull();
+    for (let i = 0; i < 6; i++) s = drawGuess.apply(s, 1 + (i % 3), { type: "guess", word: ["tent", "boat", "frog"][i % 3]! });
+    expect(out(s, 1)).toHaveLength(1);
+  });
+
+  it("tells a guess that's nearly it to whoever made it and the artist, and nobody else", () => {
+    expect([nearlyIt("houses", "house"), nearlyIt("hose", "house"), nearlyIt("mouse", "house"), nearlyIt("cats", "cat"), nearlyIt("bat", "cat"), nearlyIt("tent", "house"), nearlyIt("house", "house")]).toEqual([true, true, true, true, false, false, false]);
+    let s = chosen();
+    s = drawGuess.apply(s, 1, { type: "guess", word: "mouse" });
+    expect(drawGuess.view(s, 1).whisper).toBe('"mouse" is so close!');
+    expect(drawGuess.view(s, 2).whisper).toBeNull();
+    expect(JSON.stringify(drawGuess.view(s, 2))).not.toContain("mouse");
+    expect(drawGuess.view(s, 0).words).toContainEqual({ word: "mouse", by: 1, note: "close" });
+    s = drawGuess.apply(s, 1, { type: "guess", word: "house" });
+    expect(drawGuess.view(s, 1).whisper).toBeNull();
+  });
+
+  it("lets the guessers throw reactions at the drawing, and keeps them with it", () => {
+    let s = chosen();
+    expect(drawGuess.view(s, 1).canvas!.react).toEqual({ type: "react", emoji: CANVAS_REACTIONS });
+    expect(drawGuess.view(s, 0).canvas!.react).toBeNull();
+    expect(() => drawGuess.apply(s, 0, { type: "react", emoji: "😂" })).toThrow(/others/);
+    expect(() => drawGuess.apply(s, 1, { type: "react", emoji: "💩" })).toThrow(/reactions/);
+    s = drawGuess.apply(s, 1, { type: "react", emoji: "😂" });
+    s = drawGuess.apply(s, 2, { type: "react", emoji: "😂" });
+    s = drawGuess.apply(s, 2, { type: "react", emoji: "🔥" });
+    expect(drawGuess.view(s, 0).canvas!.reactions!.map((r) => [r.id, r.by, r.emoji])).toEqual([[1, 1, "😂"], [2, 2, "😂"], [3, 2, "🔥"]]);
+    s = drawGuess.apply(s, 0, { type: "done" });
+    // Once it's shown, the artist can react too, and it's kept with the drawing.
+    s = drawGuess.apply(s, 0, { type: "react", emoji: "🔥" });
+    expect(s.drawings!.at(-1)!.reactions).toEqual([{ emoji: "😂", count: 2 }, { emoji: "🔥", count: 2 }]);
+  });
+
+  it("keeps every drawing for the gallery at the end", () => {
+    let s = newDrawGuess(drawRelaxed, 2, 1);
+    for (let turn = 0; turn < 2; turn++) {
+      s = drawGuess.apply(s, turn, { type: "choose", index: 0 });
+      s = drawGuess.apply(s, turn, { type: "stroke", stroke: { ...LINE, color: turn } });
+      expect(drawGuess.view(s, 0).gallery).toBeNull();
+      s = drawGuess.apply(s, 1 - turn, { type: "guess", word: s.prompt });
+      if (turn === 0) s = drawGuess.apply(drawGuess.apply(s, 0, { type: "next" }), 1, { type: "next" });
+    }
+    const gallery = drawGuess.view(s, 1).gallery!;
+    expect(gallery.map((d) => [d.by, d.guessed, d.strokes[0]!.color])).toEqual([[0, [1], 0], [1, [0], 1]]);
+    expect(gallery.every((d) => DRAW_PROMPTS.includes(d.word))).toBe(true);
+  });
+
+  it("has more pens, a bigger one, and a fill that goes in one place", () => {
+    let s = chosen();
+    s = drawGuess.apply(s, 0, { type: "stroke", stroke: { points: [500, 500], color: CANVAS_COLORS.length - 1, size: CANVAS_SIZES.length - 1, fill: true } });
+    expect(s.strokes.at(-1)).toEqual({ points: [500, 500], color: CANVAS_COLORS.length - 1, size: CANVAS_SIZES.length - 1, fill: true });
+    expect(() => drawGuess.apply(s, 0, { type: "stroke", stroke: { points: [1, 2, 3, 4], color: 0, size: 0, fill: true } })).toThrow(/one place/);
+    expect(CANVAS_COLORS[CANVAS_ERASER]).toBe("#ffffff");
+    expect(CANVAS_COLORS.length).toBeGreaterThan(9);
   });
 });
 

@@ -8,9 +8,16 @@
 //
 // A turn can have a clock (the engine adds up the time the table hands each move, and asks the
 // table, through `deadline`, to end the drawing when it has gone).
+//
+// The word's letters come out as hints while it's drawn: with a clock, one at a time as it runs
+// down (the table is asked, through `deadline`, for a "hint" move when the next is due); with no
+// clock, one for every six wrong guesses. A guess a letter off, or the word with or without an s,
+// is "so close": it's told to the one who made it (and the artist), and isn't shown to the rest.
+// Guessers can throw reactions at the drawing as it's made. Each drawing is kept, with who guessed
+// it and what was thrown at it, for the gallery at the end.
 import type { PlayStyle } from "@journey-to-code/rules";
 import { clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, rankSeats, thinkFor, who, type BaseRules, type GameDeadline, type MoveTime, type RoundResult, type RuleField } from "./table.js";
-import { CANVAS_COLORS, CANVAS_SIZES, CANVAS_STROKES, STROKE_POINTS, type PlayedWord, type WordGame, type WordStroke, type WordView } from "./word.js";
+import { CANVAS_REACTIONS, CANVAS_STROKES, readStroke, type PlayedWord, type WordDrawing, type WordGame, type WordStroke, type WordView } from "./word.js";
 import { tidyWord } from "./words.js";
 
 /** Things to draw: one word each, things anyone can have a go at drawing and anyone might guess. */
@@ -69,6 +76,16 @@ export interface DrawGuessState {
   passed: number[];
   /** Wrong guesses, for everyone to see. */
   guesses: { by: number; word: string }[];
+  /** Guesses that were nearly it: told only to whoever made them, and the artist. */
+  close?: { by: number; word: string }[];
+  /** The order the word's letters come out as hints (places in the word). */
+  hintOrder?: number[];
+  /** Reactions thrown at this drawing. */
+  reactions?: { id: number; by: number; emoji: string }[];
+  /** The id the next reaction gets. */
+  nextReaction?: number;
+  /** The drawings so far, for the gallery. */
+  drawings?: WordDrawing[];
   /** Ms of this drawing gone by, from the time the table hands each move. */
   spent: number;
   points: number[];
@@ -86,6 +103,8 @@ export type DrawGuessMove =
   | { type: "done" }
   | { type: "guess"; word: string }
   | { type: "pass" }
+  | { type: "react"; emoji: string }
+  | { type: "hint" }
   | { type: "next" };
 
 const guessers = (s: DrawGuessState) => Array.from({ length: s.seats }, (_, i) => i).filter((i) => i !== s.artist);
@@ -94,6 +113,51 @@ const finishedGuessing = (s: DrawGuessState, seat: number) => s.guessed.includes
 const guessWorth = (order: number) => Math.max(4, 10 - order * 2);
 const ARTIST_EACH = 3;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+/** The reactions kept on the table at once. */
+const REACTIONS_KEPT = 24;
+/** Wrong guesses for each hint, with no clock. */
+const GUESSES_A_HINT = 6;
+
+/** The most letters given away as hints: a few, never most of the word. */
+export function hintsFor(word: string): number {
+  return word.length <= 3 ? 1 : word.length <= 6 ? 2 : 3;
+}
+
+/** How many letters are out now: with a clock, evenly through it; without, one for so many wrong guesses. */
+export function hintsShown(s: Pick<DrawGuessState, "prompt" | "spent" | "rules" | "guesses" | "phase">): number {
+  if (s.phase !== "drawing" || !s.prompt) return 0;
+  const most = hintsFor(s.prompt);
+  if (s.rules.seconds) return Math.min(most, Math.floor((s.spent * (most + 1)) / (s.rules.seconds * 1000)));
+  return Math.min(most, Math.floor(s.guesses.length / GUESSES_A_HINT));
+}
+
+/** When the next hint is due (ms into the drawing), with a clock, or null. */
+function nextHintAt(s: DrawGuessState): number | null {
+  if (!s.rules.seconds || s.phase !== "drawing") return null;
+  const most = hintsFor(s.prompt);
+  const shown = hintsShown(s);
+  if (shown >= most) return null;
+  return Math.ceil(((shown + 1) * s.rules.seconds * 1000) / (most + 1));
+}
+
+/** Edits from one word to the other (letters put in, taken out or changed). */
+function editsBetween(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/** Whether a wrong guess is nearly it: the word with or without an s (or es), or (for a word of four letters or more) one letter off. */
+export function nearlyIt(guess: string, word: string): boolean {
+  if (guess === word) return false;
+  const bare = (w: string) => w.replace(/(es|s)$/, "");
+  if (bare(guess) === bare(word) || bare(guess) === word || guess === bare(word)) return true;
+  return word.length >= 4 && editsBetween(guess, word) === 1;
+}
 
 function startTurn(s: DrawGuessState) {
   const rand = nextRandom(s);
@@ -108,6 +172,9 @@ function startTurn(s: DrawGuessState) {
   s.guessed = [];
   s.passed = [];
   s.guesses = [];
+  s.close = [];
+  s.reactions = [];
+  s.hintOrder = [];
   s.spent = 0;
   s.result = null;
   s.ready = Array<boolean>(s.seats).fill(false);
@@ -126,6 +193,12 @@ function endTurn(s: DrawGuessState, why: string) {
   s.guessed.forEach((seat, order) => (scored[seat] = guessWorth(order)));
   scored[s.artist] = s.guessed.length * ARTIST_EACH;
   scored.forEach((n, seat) => (s.points[seat]! += n));
+  // Kept for the gallery, with what was thrown at it.
+  if (s.prompt) {
+    const counts = new Map<string, number>();
+    for (const r of s.reactions ?? []) counts.set(r.emoji, (counts.get(r.emoji) ?? 0) + 1);
+    (s.drawings ??= []).push({ by: s.artist, word: s.prompt, strokes: s.strokes.map((x) => ({ ...x, points: [...x.points] })), guessed: [...s.guessed], ...(counts.size ? { reactions: [...counts].map(([emoji, count]) => ({ emoji, count })) } : {}) });
+  }
   const word = s.prompt.toUpperCase();
   s.result = {
     key: `drawguess/${s.hand}`,
@@ -159,6 +232,27 @@ function apply(state: DrawGuessState, seat: number, move: DrawGuessMove, time?: 
     startTurn(s);
     return s;
   }
+  if (type === "react") {
+    // Thrown at the drawing as it's made, or at it once it's shown, by anyone but the artist.
+    if (state.phase !== "drawing" && state.phase !== "turn") throw new GameError("There's no drawing to react to.");
+    if (seat === state.artist && state.phase === "drawing") throw new GameError("Let the others react to it.");
+    const emoji = (move as { emoji?: unknown }).emoji;
+    if (typeof emoji !== "string" || !(CANVAS_REACTIONS as readonly string[]).includes(emoji)) throw new GameError("That's not one of the reactions.");
+    const s = clone(state);
+    const id = s.nextReaction ?? 1;
+    s.nextReaction = id + 1;
+    s.reactions = [...(s.reactions ?? []), { id, by: seat, emoji }].slice(-REACTIONS_KEPT);
+    if (s.phase === "turn") {
+      // A reaction once it's shown goes on the drawing kept for the gallery.
+      const kept = s.drawings?.at(-1);
+      if (kept) {
+        const had = kept.reactions?.find((r) => r.emoji === emoji);
+        if (had) had.count += 1;
+        else kept.reactions = [...(kept.reactions ?? []), { emoji, count: 1 }];
+      }
+    }
+    return s;
+  }
   if (state.phase === "finished") throw new GameError("This game is over.");
   if (state.phase === "turn") throw new GameError("This drawing is finished: move on to the next.");
   const artist = seat === state.artist;
@@ -169,6 +263,14 @@ function apply(state: DrawGuessState, seat: number, move: DrawGuessMove, time?: 
     if (!Number.isInteger(index) || index < 0 || index >= state.offer.length) throw new GameError("Choose one of the three.");
     const s = clone(state);
     s.prompt = s.offer[index]!;
+    // The letters given away as hints, in an order of the table's.
+    const rand = nextRandom(s);
+    const places = Array.from(s.prompt, (_, i) => i);
+    for (let i = places.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [places[i], places[j]] = [places[j]!, places[i]!];
+    }
+    s.hintOrder = places;
     s.phase = "drawing";
     s.narration = `${who(seat)} is drawing. ${plural(s.prompt.length, "letter")}: guess what it is!`;
     return s;
@@ -179,14 +281,17 @@ function apply(state: DrawGuessState, seat: number, move: DrawGuessMove, time?: 
   switch (type) {
     case "stroke": {
       if (!artist) throw new GameError("Only the artist draws.");
-      const stroke = (move as { stroke?: Partial<WordStroke> }).stroke;
-      const points = stroke?.points;
-      if (!Array.isArray(points) || points.length < 2 || points.length % 2 || points.length > STROKE_POINTS * 2 || !points.every((n) => Number.isInteger(n) && n >= 0 && n <= 1000)) throw new GameError("That's not a line on the page.");
-      if (!Number.isInteger(stroke!.color) || stroke!.color! < 0 || stroke!.color! >= CANVAS_COLORS.length) throw new GameError("That's not one of the pens.");
-      if (!Number.isInteger(stroke!.size) || stroke!.size! < 0 || stroke!.size! >= CANVAS_SIZES.length) throw new GameError("That's not one of the pens.");
+      const stroke = readStroke((move as { stroke?: unknown }).stroke);
       if (s.strokes.length >= CANVAS_STROKES) throw new GameError("The page is full: rub something out first.");
-      s.strokes.push({ points: [...points], color: stroke!.color!, size: stroke!.size! });
+      s.strokes.push(stroke);
       s.narration = null;
+      break;
+    }
+    case "hint": {
+      // The clock reaching a hint: only the time it brings changes anything.
+      if (!artist) throw new GameError("The hints come with the clock.");
+      const before = hintsShown(state);
+      if (hintsShown(s) > before) s.narration = `A letter for you: ${plural(hintsShown(s), "letter")} out.`;
       break;
     }
     case "undo":
@@ -208,6 +313,10 @@ function apply(state: DrawGuessState, seat: number, move: DrawGuessMove, time?: 
       if (word === s.prompt) {
         s.guessed.push(seat);
         s.narration = `${who(seat)} got it!`;
+      } else if (nearlyIt(word, s.prompt)) {
+        // Nearly: told to them (and the artist), not shown to the rest, so it gives nothing away.
+        (s.close ??= []).push({ by: seat, word });
+        s.narration = null;
       } else {
         s.guesses.push({ by: seat, word });
         s.narration = null;
@@ -233,6 +342,10 @@ function view(s: DrawGuessState, seat: number): WordView {
   const drawing = s.phase === "drawing";
   const shown = s.phase === "turn" || s.phase === "finished" || (artist && drawing) || s.guessed.includes(seat);
   const wrong: PlayedWord[] = drawing ? s.guesses.slice(-8).map((g) => ({ word: g.word, by: g.by, note: "no" })) : [];
+  // The artist sees the near misses too; a guesser, their own.
+  const close = drawing ? (s.close ?? []).filter((g) => artist || g.by === seat) : [];
+  const mine = close.filter((g) => g.by === seat).at(-1);
+  const hints = new Set((s.hintOrder ?? []).slice(0, hintsShown(s)));
   const left = s.rules.seconds ? Math.max(0, s.rules.seconds - Math.floor(s.spent / 1000)) : 0;
   return {
     game: "drawguess",
@@ -242,13 +355,20 @@ function view(s: DrawGuessState, seat: number): WordView {
     phase: s.phase,
     turn: null,
     // The word as the guessers see it: its letters hidden until they have it.
-    boards: s.prompt ? [{ id: "word", label: artist && drawing ? "Draw this" : "The word", cols: s.prompt.length, rows: [Array.from(s.prompt, (letter) => (shown ? { letter, tone: "hit" as const } : { letter: "", hidden: true }))] }] : [],
+    boards: s.prompt ? [{ id: "word", label: artist && drawing ? "Draw this" : "The word", cols: s.prompt.length, rows: [Array.from(s.prompt, (letter, i) => (shown ? { letter, tone: "hit" as const } : hints.has(i) ? { letter, tone: "near" as const } : { letter: "", hidden: true }))] }] : [],
     rack: null,
     keys: {},
     entry: drawing && !artist && !finishedGuessing(s, seat) ? { type: "guess", prompt: "What is it?", min: 1, max: LONGEST_GUESS } : null,
     pick: null,
-    canvas: { strokes: s.strokes, draw: drawing && artist ? { type: "stroke", prompt: "Draw it! No letters or numbers." } : null },
-    words: [...wrong, ...(s.phase === "turn" || s.phase === "finished" ? [{ word: s.prompt, by: null, note: "It was" }] : [])],
+    canvas: {
+      strokes: s.strokes,
+      draw: drawing && artist ? { type: "stroke", prompt: "Draw it! No letters or numbers." } : null,
+      reactions: s.phase === "drawing" || s.phase === "turn" ? (s.reactions ?? []) : [],
+      react: (drawing && !artist) || s.phase === "turn" ? { type: "react", emoji: CANVAS_REACTIONS } : null,
+    },
+    words: [...wrong, ...(artist ? close.map((g) => ({ word: g.word, by: g.by, note: "close" })) : []), ...(s.phase === "turn" || s.phase === "finished" ? [{ word: s.prompt, by: null, note: "It was" }] : [])],
+    whisper: mine && !finishedGuessing(s, seat) ? `"${mine.word}" is so close!` : null,
+    gallery: s.phase === "finished" ? (s.drawings ?? []) : null,
     choices:
       s.phase === "choosing" && artist
         ? { prompt: "Choose something to draw", options: s.offer.map((word, index) => ({ label: word, move: { type: "choose", index }, primary: index === 0 })) }
@@ -270,7 +390,7 @@ function view(s: DrawGuessState, seat: number): WordView {
       badge: i === s.artist && (s.phase === "choosing" || drawing) ? "🖍️" : undefined,
       done: drawing && i !== s.artist && finishedGuessing(s, i),
     })),
-    info: [`Drawing ${s.hand} of ${s.seats * s.rules.rounds}`, ...(s.rules.seconds && drawing ? [`About ${left} s left`] : [])],
+    info: [`Drawing ${s.hand} of ${s.seats * s.rules.rounds}`, ...(s.rules.seconds && drawing ? [`About ${left} s left`] : []), ...(drawing && !shown && hints.size ? [`${plural(hints.size, "letter")} given away`] : [])],
     narration: s.narration,
     scores: s.points.map((value, i) => ({ seats: [i], value })),
     result: s.result,
@@ -295,7 +415,11 @@ function bot(s: DrawGuessState, seat: number, _style: PlayStyle, rand: () => num
 
 function deadline(s: DrawGuessState): GameDeadline<DrawGuessMove> | null {
   if (s.phase !== "drawing" || !s.rules.seconds) return null;
-  return { seat: s.artist, after: Math.max(0, s.rules.seconds * 1000 - s.spent), move: { type: "done" }, strict: true };
+  // The next hint, if it comes before the end.
+  const hint = nextHintAt(s);
+  const end = s.rules.seconds * 1000;
+  if (hint !== null && hint < end) return { seat: s.artist, after: Math.max(0, hint - s.spent), move: { type: "hint" }, strict: true };
+  return { seat: s.artist, after: Math.max(0, end - s.spent), move: { type: "done" }, strict: true };
 }
 
 function normalize(rules: unknown): DrawGuessRules {
@@ -330,6 +454,8 @@ export const drawGuess: WordGame<DrawGuessRules, DrawGuessState, DrawGuessMove> 
       `Everyone else guesses, one word at a time. ${r.seconds ? `The drawing lasts ${r.seconds} seconds, or until everyone has guessed or given up.` : "It lasts until everyone has guessed or given up, or the artist puts the pen down."}`,
       `The first to guess it scores 10, the next 8, and so on down to 4. The artist scores ${ARTIST_EACH} for everyone who gets it.`,
       `Everyone draws ${r.rounds === 1 ? "once" : r.rounds === 2 ? "twice" : "three times"}, and the most points wins.`,
+      `Letters of the word come out as hints${r.seconds ? " as the clock runs down" : ` (one for every ${GUESSES_A_HINT} wrong guesses)`}. A guess that's nearly it is "so close!", for your eyes only.`,
+      "Throw reactions at the drawing as it's made. At the end, every drawing is in the gallery, to play back.",
       "It needs people: a computer player can't draw, and only keeps the table moving.",
     ];
   },
