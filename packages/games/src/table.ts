@@ -314,6 +314,13 @@ export interface TableGame<R extends BaseRules = BaseRules, S = unknown, M = Rec
    */
   heavy?(state: S, seat: number): boolean;
   /**
+   * Whether this computer player is waiting on the others although it's offered moves: `bot` then
+   * gives null, and that's not a stall (the others' moves, or the game's own clock, carry it on).
+   * Draw & Guess's artist, its drawing finished, waits for the guesses rather than putting the pen
+   * down at once. A game without it never waits: a seat offered a move makes one.
+   */
+  botWaits?(state: S, seat: number): boolean;
+  /**
    * The computer player's move on the board alone, when `bot` may do something else first (answer
    * an offer: see offers.ts). The turn timer plays this for a person who has run out of time; a
    * game without it is played `bot`'s move.

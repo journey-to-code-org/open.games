@@ -20,6 +20,7 @@ export * from "./anagrams.js";
 export * from "./billiards.js";
 export * from "./crisscross.js";
 export * from "./drawguess.js";
+export { DRAWABLE, canDraw } from "./drawings.js";
 export * from "./hangman.js";
 export * from "./wordhunt.js";
 export * from "./secretword.js";

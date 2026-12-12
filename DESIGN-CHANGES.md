@@ -454,3 +454,11 @@ Asked for: make the games more fun, by shared features across every table, table
 - A taken-back move (Backgammon's undo) doesn't take back its moment: the table has already made something of it.
 - **Talk about a moment.** The personas had lines only for Spades and the end of a kit game. Each voice now has lines for a moment at any game, in the games' own talk (`talk.ts`, beside `kitGreet` and `reactToKit`; at first they went in `@journey-to-code/rules`, which can't be published from the release yet, so they moved, and rules stays at 0.1.0): someone else's good one (cheered) or bad one (ribbed), their own (crowed over, groaned at). `reactToMoment` has the bot whose moment it is speak, and one other; the bigger the moment the likelier, and a small one mostly passes without a word.
 - A card game's "bots play whole games" test has as long as a board game's (a minute): Riichi's four deep computer players over three seeds ran past the default five seconds on a slow machine.
+
+### Draw & Guess: the computer players draw (0.1.65)
+
+Reported: "the AI doesn't draw at all" (a computer player handed its turn straight on).
+
+- A computer player now draws: `drawings.ts` has fifty-odd of the prompts as the strokes a person might use (outlines, then the paint pot inside them), checked as pictures. Every three on offer have at least one of them, in a place the table shuffles, so a computer artist always has one it knows; it picks that and draws it a stroke at a time (at about a person's pace, each stroke saying how long it took so the playback matches), the picture a little off centre and a touch bigger or smaller each drawing, and each point a hair out, so no two come out the same.
+- Its drawing finished, it waits for the guesses rather than putting the pen down. That needed a word in the contract: `botWaits(state, seat)` says a computer player offered moves is waiting on the others, and `bot` then gives null without that being a stall. The word games' whole-game test honours it.
+- Guessing, a computer player now gets it right more often the more of the picture there is (from about one in six at two strokes to two in three with the whole thing), takes four tries, then gives up. With nothing on the page it only guesses wild.

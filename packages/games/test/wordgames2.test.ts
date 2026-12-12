@@ -6,6 +6,8 @@ import {
   CANVAS_ERASER,
   CANVAS_REACTIONS,
   CANVAS_SIZES,
+  DRAWABLE,
+  canDraw,
   hintsFor,
   nearlyIt,
   CRISS_BONUS,
@@ -391,6 +393,46 @@ describe("Draw & Guess: hints, near misses, reactions, the gallery and the pens"
     expect(() => drawGuess.apply(s, 1, { type: "react", emoji: "👏" })).toThrow(/plenty/);
     expect(drawGuess.view(s, 1).canvas!.react).toBeNull();
     expect(drawGuess.view(s, 2).canvas!.react).not.toBeNull();
+  });
+});
+
+describe("Draw & Guess: the computer players draw", () => {
+  it("knows how to draw a few dozen of the prompts, and every three on offer have one of them", () => {
+    expect(DRAWABLE.length).toBeGreaterThanOrEqual(50);
+    expect(DRAWABLE.filter((w) => !DRAW_PROMPTS.includes(w))).toEqual([]);
+    for (let seed = 1; seed < 60; seed++) expect(newDrawGuess(drawClassic, 3, seed).offer.some(canDraw)).toBe(true);
+  });
+
+  it("chooses one it knows, draws it a stroke at a time, then waits for the guesses", () => {
+    let s = newDrawGuess(drawClassic, 3, 5);
+    const choose = drawGuess.bot(s, 0, {})!;
+    s = drawGuess.apply(s, 0, choose);
+    expect(canDraw(s.prompt)).toBe(true);
+    let n = 0;
+    for (; n < 100 && !drawGuess.botWaits!(s, 0); n++) {
+      const move = drawGuess.bot(s, 0, {}) as { type: string; stroke: { points: number[]; ms?: number; fill?: boolean } };
+      expect(move.type).toBe("stroke");
+      if (!move.stroke.fill) expect(move.stroke.ms).toBeGreaterThan(0);
+      s = drawGuess.apply(s, 0, move);
+    }
+    expect(n).toBeGreaterThanOrEqual(3);
+    expect(s.phase).toBe("drawing");
+    expect(drawGuess.bot(s, 0, {})).toBeNull();
+    // Not before it's done.
+    expect(drawGuess.botWaits!(s, 1)).toBe(false);
+  });
+
+  it("guesses it more often the more of the picture there is, and gives up after four tries", () => {
+    let s = newDrawGuess(drawRelaxed, 2, 5);
+    s = drawGuess.apply(s, 0, drawGuess.bot(s, 0, {})!);
+    while (!drawGuess.botWaits!(s, 0)) s = drawGuess.apply(s, 0, drawGuess.bot(s, 0, {})!);
+    let right = 0;
+    for (let i = 0; i < 200; i++) if ((drawGuess.bot(s, 1, {}, () => (i % 100) / 100) as { word?: string }).word === s.prompt) right++;
+    expect(right).toBeGreaterThan(100);
+    const blank = drawGuess.apply(newDrawGuess(drawRelaxed, 2, 5), 0, { type: "choose", index: 0 });
+    let wild = 0;
+    for (let i = 0; i < 100; i++) if ((drawGuess.bot(blank, 1, {}, () => i / 100) as { word?: string }).word === blank.prompt) wild++;
+    expect(wild).toBe(0);
   });
 });
 

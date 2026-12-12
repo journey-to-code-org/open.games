@@ -2,9 +2,10 @@
 // stroke by stroke, while everyone else guesses what it is. The sooner you guess right, the more you
 // score, and the artist scores for everyone who gets it. Then the next player draws.
 //
-// It needs people. A computer player can't draw, and guessing a drawing is the whole of its side
-// of the game, so `practice` is false: the computer players there are only keep the table moving
-// (one given a drawing to do gives up on it; one asked to guess guesses wildly, then passes).
+// It's best with people, so `practice` is false. A computer player can draw a few dozen of the
+// things (drawings.ts): every three on offer have at least one it knows, it picks that, and draws
+// it a stroke at a time with a wobble of its own. Asked to guess, it guesses a little at random
+// and gets it more often the more there is to see, then gives up.
 //
 // A turn can have a clock (the engine adds up the time the table hands each move, and asks the
 // table, through `deadline`, to end the drawing when it has gone).
@@ -19,6 +20,7 @@ import type { PlayStyle } from "@journey-to-code/rules";
 import { clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, rankSeats, thinkFor, who, type BaseRules, type GameDeadline, type MoveTime, type RoundResult, type RuleField } from "./table.js";
 import { CANVAS_REACTIONS, CANVAS_STROKES, readStroke, type PlayedWord, type WordDrawing, type WordGame, type WordStroke, type WordView } from "./word.js";
 import { tidyWord } from "./words.js";
+import { canDraw, DRAWABLE, drawingStroke, strokesToDraw } from "./drawings.js";
 
 /** Things to draw: one word each, things anyone can have a go at drawing and anyone might guess. */
 export const DRAW_PROMPTS: readonly string[] = (
@@ -165,7 +167,14 @@ export function nearlyIt(guess: string, word: string): boolean {
 
 function startTurn(s: DrawGuessState) {
   const rand = nextRandom(s);
+  // One a computer player could draw, in a place of its own, so whoever draws always has one it knows.
   const offer: string[] = [];
+  const known = pickRandom([...DRAWABLE].filter((w) => DRAW_PROMPTS.includes(w)), rand);
+  while (offer.length < 2) {
+    const word = pickRandom([...DRAW_PROMPTS], rand);
+    if (word !== known && !offer.includes(word)) offer.push(word);
+  }
+  offer.splice(Math.floor(rand() * 3), 0, known);
   while (offer.length < 3) {
     const word = pickRandom([...DRAW_PROMPTS], rand);
     if (!offer.includes(word)) offer.push(word);
@@ -410,15 +419,26 @@ function bot(s: DrawGuessState, seat: number, _style: PlayStyle, rand: () => num
   if (s.phase === "turn") return s.ready[seat] ? null : { type: "next" };
   if (s.phase === "finished") return null;
   if (seat === s.artist) {
-    if (s.phase === "choosing") return { type: "choose", index: Math.floor(rand() * s.offer.length) };
-    // A computer player can't draw: it hands the turn on.
-    return { type: "done" };
+    if (s.phase === "choosing") {
+      const known = s.offer.findIndex(canDraw);
+      return { type: "choose", index: known >= 0 ? known : Math.floor(rand() * s.offer.length) };
+    }
+    // One it can't draw (only if someone chose for it): it hands the turn on.
+    if (!canDraw(s.prompt)) return { type: "done" };
+    // The next stroke of its drawing, the picture placed the same for all of them: a little off
+    // centre and a touch bigger or smaller, by the drawing's number. Done drawing, it waits for guesses.
+    const stroke = drawingStroke(s.prompt, s.strokes.length, rand, { dx: ((s.hand * 37) % 61) - 30, dy: ((s.hand * 53) % 61) - 30, k: 0.88 + ((s.hand * 13) % 17) / 100 });
+    return stroke ? { type: "stroke", stroke } : null;
   }
   if (s.phase !== "drawing" || finishedGuessing(s, seat)) return null;
-  // A wild guess or two, and then it gives up.
-  const tried = s.guesses.filter((g) => g.by === seat).length;
-  if (tried >= 2) return { type: "pass" };
-  return { type: "guess", word: pickRandom([...DRAW_PROMPTS], rand) };
+  // The more of the picture there is, the likelier it sees what it is (with next to nothing to go
+  // on, a shot in the dark); four tries, then it gives up.
+  const tried = s.guesses.filter((g) => g.by === seat).length + (s.close ?? []).filter((g) => g.by === seat).length;
+  if (tried >= 4) return { type: "pass" };
+  const whole = strokesToDraw(s.prompt) || 12;
+  const seen = Math.min(1, s.strokes.length / whole);
+  if (s.strokes.length >= 2 && rand() < 0.15 + seen * 0.5) return { type: "guess", word: s.prompt };
+  return { type: "guess", word: pickRandom([...DRAW_PROMPTS].filter((w) => w !== s.prompt), rand) };
 }
 
 function deadline(s: DrawGuessState): GameDeadline<DrawGuessMove> | null {
@@ -464,14 +484,17 @@ export const drawGuess: WordGame<DrawGuessRules, DrawGuessState, DrawGuessMove> 
       `Everyone draws ${r.rounds === 1 ? "once" : r.rounds === 2 ? "twice" : "three times"}, and the most points wins.`,
       `Letters of the word come out as hints${r.seconds ? " as the clock runs down" : ` (one for every ${GUESSES_A_HINT} wrong guesses)`}. A guess that's nearly it is "so close!", for your eyes only.`,
       "Throw reactions at the drawing as it's made. At the end, every drawing is in the gallery, to play back.",
-      "It needs people: a computer player can't draw, and only keeps the table moving.",
+      "It's best with people. A computer player can draw some things, and has a go at guessing.",
     ];
   },
   newGame: newDrawGuess,
   apply,
   view,
   bot,
-  thinkingTime: (s, seat) => (seat === s.artist ? thinkFor(2, 1) : thinkFor(8, 1.4)),
+  // Drawing, a stroke at about the pace a person draws; guessing, a while looking at it first.
+  // Its drawing finished, the computer artist waits for the guesses (the clock, or everyone guessing or giving up, ends it).
+  botWaits: (s, seat) => s.phase === "drawing" && seat === s.artist && canDraw(s.prompt) && s.strokes.length >= strokesToDraw(s.prompt),
+  thinkingTime: (s, seat) => (seat === s.artist ? (s.phase === "drawing" ? thinkFor(1.4, 0.8) : thinkFor(2, 1)) : thinkFor(7, 1.4)),
   deadline,
   summary(s) {
     const over = s.phase === "finished";
