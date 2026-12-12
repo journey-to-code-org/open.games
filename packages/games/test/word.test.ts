@@ -96,7 +96,9 @@ export function playOut(game: WordGame<any, any, any>, rules: unknown, seats: nu
       const move = game.bot(s, seat, STYLES[(seat + moves) % STYLES.length]!, rand);
       // A seat with nothing to type, pick or press has nothing to do, and the other way about.
       const offered = wordMovesOffered(v);
-      expect(move !== null, `${game.id}: seat ${seat} ${move ? "moves with nothing offered" : "is offered a move and makes none"}`).toBe(!!v.entry || !!v.place || !!v.canvas?.draw || !!v.form || offered.length > 0);
+      // (Unless the game says it's waiting on the others: Draw & Guess's artist, its drawing done.)
+      const waits = game.botWaits?.(s, seat) ?? false;
+      expect(move !== null, `${game.id}: seat ${seat} ${move ? (waits ? "moves while it says it waits" : "moves with nothing offered") : "is offered a move and makes none"}`).toBe((!!v.entry || !!v.place || !!v.canvas?.draw || !!v.form || offered.length > 0) && !waits);
       if (!move) continue;
       expect(freeformAllows(v, move) || offered.some((m) => same(m, move)), `${game.id}: the bot's move ${JSON.stringify(move)} isn't one the view offers`).toBe(true);
       s = game.apply(s, seat, move);

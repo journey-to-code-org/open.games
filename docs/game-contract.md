@@ -15,6 +15,7 @@ Every game on the kit is a `TableGame<Rules, State, Move, View>` (`packages/game
 | `seats` | `{ min, max, default }`. |
 | `teams` | Partners across the table (needs four seats). |
 | `practice` | Optional. `false` for a game that needs people (Draw & Guess): its computer players only keep the table moving, so an app shouldn't offer practice against them. |
+| `botWaits` | Optional. A computer player offered moves may be waiting on the others: `botWaits(state, seat)` says so, and `bot` then gives null without it being a stall (Draw & Guess's artist, its drawing finished, waits for guesses). Without it a seat offered a move makes one. |
 | `presets` | Named rule sets. |
 | `fields` | Every house rule, described (`toggle`, `choice`, `number`) so a rules editor can draw it. |
 | `normalize(rules)` | Rules from storage or a page: anything missing comes from the first preset. |
