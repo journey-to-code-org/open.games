@@ -61,7 +61,9 @@ for (const game of CARD_GAMES) {
             expect(v.over).not.toBeNull();
           }
         }
-      });
+        // As long as the board games are given: a game with a deep computer player (Riichi's four
+        // seats, three seeds) takes longer than the default on a slow machine.
+      }, 60_000);
     }
 
     it("tags its state with its own id, which is how a room finds the game", () => {

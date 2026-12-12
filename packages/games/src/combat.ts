@@ -427,8 +427,8 @@ function land(s: CombatState, seat: number, cells: number[]) {
   s.narration = what + cry;
   // Moments: a ship gone down (only when the rules have it said aloud: otherwise it is just a hit), or hits.
   if (down.length && s.rules.announce) markMoment(s, `Sank the ${listed(down.map((ship) => shipName(ship.kind)))}! 💥`, seat, 2);
+  // A single hit is the game's every other shot: the narration says it; a banner would only nag.
   else if (hits >= 3) markMoment(s, `${hits} hits!`, seat, 1);
-  else if (hits && cells.length === 1) markMoment(s, "Hit!", seat, 1);
   if (!again) s.turn = them;
 }
 
