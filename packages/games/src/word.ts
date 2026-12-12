@@ -12,7 +12,7 @@
 // uncovered), a `rack` of letters to make words from, and the `words` that have been played.
 // A tile's `tone` says what is known about its letter, and `keys` says the same for the whole
 // alphabet, so a keyboard can be coloured to match.
-import type { BaseRules, Choices, GameOver, RoundResult, Scores, TableGame, WordGameId } from "./table.js";
+import { GameError, type BaseRules, type Choices, type GameOver, type RoundResult, type Scores, type TableGame, type WordGameId } from "./table.js";
 
 /** What is known about a letter: in the word and in its place, in the word somewhere else, or not in it. */
 export type WordTone = "hit" | "near" | "miss";
@@ -69,12 +69,56 @@ export interface WordStroke {
   color: number;
   /** An index into `CANVAS_SIZES`. */
   size: number;
+  /** A fill: `points` is the one place [x, y] tipped into, and the paint fills the shape it's in (as far as the lines drawn before it). */
+  fill?: boolean;
+  /** How long it took to draw, in ms, so a playback can go at the speed it was drawn. Left out: an even pace. */
+  ms?: number;
 }
 
-/** The pens a drawing is made with: black, then a box of colours, then white to rub out with. */
-export const CANVAS_COLORS = ["#1d1a16", "#d23b2f", "#e9862a", "#e8c31f", "#3f9a52", "#2f6fd6", "#7b4bc4", "#8a5a2b", "#ffffff"] as const;
+/**
+ * The pens a drawing is made with: black, a box of colours, white, more colours, and last the rubber
+ * (`CANVAS_ERASER`: it rubs out, back to the paper). New pens go on the end, so a drawing's pens stay
+ * what they were: white was the old way to rub out, and still paints white.
+ */
+export const CANVAS_COLORS = ["#1d1a16", "#d23b2f", "#e9862a", "#e8c31f", "#3f9a52", "#2f6fd6", "#7b4bc4", "#8a5a2b", "#ffffff", "#f27bb0", "#58c2ea", "#9bd34a", "#8c8c8c", "#f0c49a", "#1f2f6b", "#1aa39a", "#ffffff"] as const;
+/** The pen that rubs out: the last. */
+export const CANVAS_ERASER = CANVAS_COLORS.length - 1;
+/** The longest a stroke's `ms` may say it took. */
+export const STROKE_MS = 60_000;
 /** Pen widths, in thousandths of the canvas's width. */
-export const CANVAS_SIZES = [6, 14, 32] as const;
+export const CANVAS_SIZES = [6, 14, 32, 64] as const;
+/** What can be thrown at a drawing as it's made. */
+export const CANVAS_REACTIONS = ["😂", "👏", "🤯", "🤔", "😍", "🔥"] as const;
+
+/** A finished drawing, kept for the gallery at the end of a game. */
+export interface WordDrawing {
+  /** Who drew it. */
+  by: number;
+  /** What it was of. */
+  word: string;
+  strokes: WordStroke[];
+  /** Who guessed it, in the order they did. */
+  guessed: number[];
+  /** The reactions thrown at it, and how many of each. */
+  reactions?: { emoji: string; count: number }[];
+}
+
+/**
+ * A stroke as sent, checked and copied: whole numbers 0 to 1000 in pairs (one pair for a fill), a
+ * pen and a width there are. Throws a GameError for one that isn't.
+ */
+export function readStroke(given: unknown): WordStroke {
+  const stroke = (given && typeof given === "object" ? given : {}) as Partial<WordStroke>;
+  const points = stroke.points;
+  const fill = stroke.fill === true;
+  if (!Array.isArray(points) || points.length < 2 || points.length % 2 || points.length > STROKE_POINTS * 2 || !points.every((n) => Number.isInteger(n) && n >= 0 && n <= 1000)) throw new GameError("That's not a line on the page.");
+  if (fill && points.length !== 2) throw new GameError("A fill goes in one place.");
+  if (!Number.isInteger(stroke.color) || stroke.color! < 0 || stroke.color! >= CANVAS_COLORS.length) throw new GameError("That's not one of the pens.");
+  if (!Number.isInteger(stroke.size) || stroke.size! < 0 || stroke.size! >= CANVAS_SIZES.length) throw new GameError("That's not one of the pens.");
+  // How long it took: kept if it's a sensible whole number, quietly dropped if not (it only paces a playback).
+  const ms = Number.isInteger(stroke.ms) && stroke.ms! > 0 && stroke.ms! <= STROKE_MS && !fill ? stroke.ms : undefined;
+  return { points: [...points], color: stroke.color!, size: stroke.size!, ...(fill ? { fill: true } : {}), ...(ms ? { ms } : {}) };
+}
 /** The most points one stroke may have, and the most strokes one picture. */
 export const STROKE_POINTS = 600;
 export const CANVAS_STROKES = 300;
@@ -83,6 +127,10 @@ export interface WordCanvas {
   strokes: WordStroke[];
   /** This seat may draw: a stroke is sent as `{ type, stroke }`. */
   draw: { type: string; prompt: string } | null;
+  /** Reactions thrown at the drawing, the latest last; `id` goes up, so a table can tell a new one. */
+  reactions?: { id: number; by: number; emoji: string }[];
+  /** This seat may throw a reaction: sent as `{ type, emoji }`, one of `emoji`. */
+  react?: { type: string; emoji: readonly string[] } | null;
 }
 
 /** A word may be typed now: sending it is `{ type, word }`, in lower case. */
@@ -222,6 +270,10 @@ export interface WordView {
   chain?: WordChain | null;
   /** What just happened, in words. */
   narration: string | null;
+  /** Something said to this seat alone ("So close!"). */
+  whisper?: string | null;
+  /** The game's drawings, once it's over (a drawing game): each with who drew it and who guessed. */
+  gallery?: WordDrawing[] | null;
   scores: Scores;
   /** After a round, until everyone moves on. */
   result: RoundResult | null;
@@ -320,20 +372,12 @@ export function strokeAllows(view: Pick<WordView, "canvas">, move: unknown): boo
   const draw = view.canvas?.draw;
   const m = move as { type?: unknown; stroke?: Partial<WordStroke> } | null;
   if (!draw || !m || m.type !== draw.type || !m.stroke) return false;
-  const { points, color, size } = m.stroke;
-  return (
-    Array.isArray(points) &&
-    points.length >= 2 &&
-    points.length <= STROKE_POINTS * 2 &&
-    points.length % 2 === 0 &&
-    points.every((n) => Number.isInteger(n) && n >= 0 && n <= 1000) &&
-    Number.isInteger(color) &&
-    color! >= 0 &&
-    color! < CANVAS_COLORS.length &&
-    Number.isInteger(size) &&
-    size! >= 0 &&
-    size! < CANVAS_SIZES.length
-  );
+  try {
+    readStroke(m.stroke);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Whether a view's `form` allows this answer: the right type, and the right shape for the control it asks for. */

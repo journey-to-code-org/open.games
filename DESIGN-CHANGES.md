@@ -432,3 +432,15 @@ Asked for, after seeing Wizard Pinball: a tilted 3-D table, ramps, a spinner and
 - **Sink the Titanic!**, the multiball, has a jackpot up each ramp and, both taken, a super jackpot at the breach, the usual shape of a pinball multiball. **The water meter**: everything lets water into the ship (a ramp most, then the breach); full, and she goes down, for a big award and, the first time in a game, an extra ball. That gives a goal across balls that a good ball doesn't throw away.
 - The pop bumpers moved up and in, to make room for the ramps' mouths.
 
+
+### Draw & Guess: hints, "so close!", reactions, a gallery, more pens (0.1.63)
+
+Asked for: record the drawings, and make it look better and more fun. Choices made: a playback after each drawing and a gallery at the end (the playback is the parlor's, drawn from the strokes); hints over time, near misses, reactions and better drawing tools.
+
+- **Hints.** The word's letters come out in the tiles, in an order the table shuffles when the word is chosen: one for a word of three letters or fewer, two up to six, three after that, never more. With a clock they're spaced evenly through it; the engine asks the table for a `hint` move when the next is due (`deadline`), the same way it asks for the end. With no clock, one comes for every six wrong guesses.
+- **So close!** A wrong guess that is the word with or without an s or es, or (for a word of four letters or more) one letter off, isn't shown to the table: it's told to whoever made it (`whisper` on the view, a field of its own for one seat) and shown to the artist, so it gives nothing away to the others.
+- **Reactions.** Anyone but the artist can throw 😂 👏 🤯 🤔 😍 🔥 while it's drawn; once it's shown, the artist too. The last 24 are on the canvas, each with an id that goes up so a table can tell a new one.
+- **The gallery.** Every finished drawing is kept, with who drew it, who guessed it (in order) and a count of each reaction, and handed over as `gallery` once the game is over.
+- **Pens.** Seven more colours and the rubber, on the end of `CANVAS_COLORS` so old drawings keep theirs; a fourth, bigger width; and a stroke may be a `fill`, one point, the paint tipped in there. The rubber (`CANVAS_ERASER`, the last pen) rubs out back to the paper. White stays a paint: it was the old way to rub out, and a drawing made with it is drawn as it was. `readStroke` checks a stroke for any drawing game (Pass the Picture uses it too, so it has the new pens).
+- **How long a stroke took** (`ms`, up to a minute) is kept with it, so a playback goes at the speed it was drawn. Anything that isn't a sensible number is dropped, not refused: it only paces a playback.
+- **Reactions are capped**: twenty from one seat at one drawing, counted on the drawing (the engine has no clock to count on), so nobody can flood the table. The buttons go once a seat has thrown its twenty.
