@@ -71,15 +71,20 @@ export interface WordStroke {
   size: number;
   /** A fill: `points` is the one place [x, y] tipped into, and the paint fills the shape it's in (as far as the lines drawn before it). */
   fill?: boolean;
+  /** How long it took to draw, in ms, so a playback can go at the speed it was drawn. Left out: an even pace. */
+  ms?: number;
 }
 
 /**
- * The pens a drawing is made with: black, a box of colours, white (`CANVAS_ERASER`: it rubs out,
- * back to the paper), then more colours. New pens go on the end, so a drawing's pens stay what they were.
+ * The pens a drawing is made with: black, a box of colours, white, more colours, and last the rubber
+ * (`CANVAS_ERASER`: it rubs out, back to the paper). New pens go on the end, so a drawing's pens stay
+ * what they were: white was the old way to rub out, and still paints white.
  */
-export const CANVAS_COLORS = ["#1d1a16", "#d23b2f", "#e9862a", "#e8c31f", "#3f9a52", "#2f6fd6", "#7b4bc4", "#8a5a2b", "#ffffff", "#f27bb0", "#58c2ea", "#9bd34a", "#8c8c8c", "#f0c49a", "#1f2f6b", "#1aa39a"] as const;
-/** The pen that rubs out. */
-export const CANVAS_ERASER = 8;
+export const CANVAS_COLORS = ["#1d1a16", "#d23b2f", "#e9862a", "#e8c31f", "#3f9a52", "#2f6fd6", "#7b4bc4", "#8a5a2b", "#ffffff", "#f27bb0", "#58c2ea", "#9bd34a", "#8c8c8c", "#f0c49a", "#1f2f6b", "#1aa39a", "#ffffff"] as const;
+/** The pen that rubs out: the last. */
+export const CANVAS_ERASER = CANVAS_COLORS.length - 1;
+/** The longest a stroke's `ms` may say it took. */
+export const STROKE_MS = 60_000;
 /** Pen widths, in thousandths of the canvas's width. */
 export const CANVAS_SIZES = [6, 14, 32, 64] as const;
 /** What can be thrown at a drawing as it's made. */
@@ -110,7 +115,9 @@ export function readStroke(given: unknown): WordStroke {
   if (fill && points.length !== 2) throw new GameError("A fill goes in one place.");
   if (!Number.isInteger(stroke.color) || stroke.color! < 0 || stroke.color! >= CANVAS_COLORS.length) throw new GameError("That's not one of the pens.");
   if (!Number.isInteger(stroke.size) || stroke.size! < 0 || stroke.size! >= CANVAS_SIZES.length) throw new GameError("That's not one of the pens.");
-  return { points: [...points], color: stroke.color!, size: stroke.size!, ...(fill ? { fill: true } : {}) };
+  // How long it took: kept if it's a sensible whole number, quietly dropped if not (it only paces a playback).
+  const ms = Number.isInteger(stroke.ms) && stroke.ms! > 0 && stroke.ms! <= STROKE_MS && !fill ? stroke.ms : undefined;
+  return { points: [...points], color: stroke.color!, size: stroke.size!, ...(fill ? { fill: true } : {}), ...(ms ? { ms } : {}) };
 }
 /** The most points one stroke may have, and the most strokes one picture. */
 export const STROKE_POINTS = 600;

@@ -84,6 +84,8 @@ export interface DrawGuessState {
   reactions?: { id: number; by: number; emoji: string }[];
   /** The id the next reaction gets. */
   nextReaction?: number;
+  /** How many reactions each seat has thrown at this drawing. */
+  thrown?: number[];
   /** The drawings so far, for the gallery. */
   drawings?: WordDrawing[];
   /** Ms of this drawing gone by, from the time the table hands each move. */
@@ -115,6 +117,8 @@ const ARTIST_EACH = 3;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** The reactions kept on the table at once. */
 const REACTIONS_KEPT = 24;
+/** The most one seat may throw at one drawing: enough for any amount of fun, not a flood. */
+const REACTIONS_EACH = 20;
 /** Wrong guesses for each hint, with no clock. */
 const GUESSES_A_HINT = 6;
 
@@ -174,6 +178,7 @@ function startTurn(s: DrawGuessState) {
   s.guesses = [];
   s.close = [];
   s.reactions = [];
+  s.thrown = Array<number>(s.seats).fill(0);
   s.hintOrder = [];
   s.spent = 0;
   s.result = null;
@@ -238,7 +243,10 @@ function apply(state: DrawGuessState, seat: number, move: DrawGuessMove, time?: 
     if (seat === state.artist && state.phase === "drawing") throw new GameError("Let the others react to it.");
     const emoji = (move as { emoji?: unknown }).emoji;
     if (typeof emoji !== "string" || !(CANVAS_REACTIONS as readonly string[]).includes(emoji)) throw new GameError("That's not one of the reactions.");
+    // Counted on the drawing, not on the clock: a seat that has thrown its fill waits for the next drawing.
+    if ((state.thrown?.[seat] ?? 0) >= REACTIONS_EACH) throw new GameError("That's plenty of reactions for this one!");
     const s = clone(state);
+    (s.thrown ??= Array<number>(s.seats).fill(0))[seat] = (s.thrown[seat] ?? 0) + 1;
     const id = s.nextReaction ?? 1;
     s.nextReaction = id + 1;
     s.reactions = [...(s.reactions ?? []), { id, by: seat, emoji }].slice(-REACTIONS_KEPT);
@@ -364,7 +372,7 @@ function view(s: DrawGuessState, seat: number): WordView {
       strokes: s.strokes,
       draw: drawing && artist ? { type: "stroke", prompt: "Draw it! No letters or numbers." } : null,
       reactions: s.phase === "drawing" || s.phase === "turn" ? (s.reactions ?? []) : [],
-      react: (drawing && !artist) || s.phase === "turn" ? { type: "react", emoji: CANVAS_REACTIONS } : null,
+      react: ((drawing && !artist) || s.phase === "turn") && (s.thrown?.[seat] ?? 0) < REACTIONS_EACH ? { type: "react", emoji: CANVAS_REACTIONS } : null,
     },
     words: [...wrong, ...(artist ? close.map((g) => ({ word: g.word, by: g.by, note: "close" })) : []), ...(s.phase === "turn" || s.phase === "finished" ? [{ word: s.prompt, by: null, note: "It was" }] : [])],
     whisper: mine && !finishedGuessing(s, seat) ? `"${mine.word}" is so close!` : null,

@@ -374,7 +374,23 @@ describe("Draw & Guess: hints, near misses, reactions, the gallery and the pens"
     expect(s.strokes.at(-1)).toEqual({ points: [500, 500], color: CANVAS_COLORS.length - 1, size: CANVAS_SIZES.length - 1, fill: true });
     expect(() => drawGuess.apply(s, 0, { type: "stroke", stroke: { points: [1, 2, 3, 4], color: 0, size: 0, fill: true } })).toThrow(/one place/);
     expect(CANVAS_COLORS[CANVAS_ERASER]).toBe("#ffffff");
+    // White is still a paint (old drawings rubbed out with it are drawn as they were); the rubber is the last pen.
+    expect(CANVAS_ERASER).toBe(CANVAS_COLORS.length - 1);
+    expect(CANVAS_ERASER).not.toBe(8);
     expect(CANVAS_COLORS.length).toBeGreaterThan(9);
+    // How long a stroke took is kept, to pace a playback; nonsense is dropped, not refused.
+    s = drawGuess.apply(s, 0, { type: "stroke", stroke: { ...LINE, ms: 850 } });
+    expect(s.strokes.at(-1)!.ms).toBe(850);
+    s = drawGuess.apply(s, 0, { type: "stroke", stroke: { ...LINE, ms: -4 } });
+    expect(s.strokes.at(-1)!.ms).toBeUndefined();
+  });
+
+  it("lets a seat throw only so many reactions at one drawing", () => {
+    let s = chosen();
+    for (let i = 0; i < 20; i++) s = drawGuess.apply(s, 1, { type: "react", emoji: "👏" });
+    expect(() => drawGuess.apply(s, 1, { type: "react", emoji: "👏" })).toThrow(/plenty/);
+    expect(drawGuess.view(s, 1).canvas!.react).toBeNull();
+    expect(drawGuess.view(s, 2).canvas!.react).not.toBeNull();
   });
 });
 
