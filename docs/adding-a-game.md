@@ -231,8 +231,8 @@ a Yacht, a capture, checkmate, a gutter ball, down a snake. Keep `Momentous` on 
 into a state built afresh, as Go does), and hand `moment: s.moment ?? null` to the view. `size` is
 1 for a nice one, 2 for a big one, 3 for one to remember; `mood` is `"bad"` for a groan. Its `id`
 goes up one each time, so a table can tell a new one; a table puts up a banner (confetti for the
-biggest), and its computer players have something to say (`reactToMoment` in
-`@journey-to-code/rules`). Keep the words few (under 40 letters), mark the big things and not every
+biggest), and its computer players have something to say (`reactToMoment`, in
+`talk.ts`). Keep the words few (under 40 letters), mark the big things and not every
 move, and nothing a seat may not know: a ship sunk without the rule that says so is only a hit.
 `test/moments.test.ts` plays every game that marks them and checks they're well made.
 

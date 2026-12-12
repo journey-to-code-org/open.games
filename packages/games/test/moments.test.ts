@@ -2,7 +2,8 @@
 // hands on the latest. Played through by computer players, each game's moments are well made (an
 // id one up each time, a size, a mood, a seat at the table or none), and every game has some.
 import { describe, expect, it } from "vitest";
-import { BOARD_GAMES, SPORT_GAMES, markMoment, momentAfter, type Moment, type Momentous } from "../src/index.js";
+import { PERSONAS } from "@journey-to-code/rules";
+import { BOARD_GAMES, SPORT_GAMES, markMoment, momentAfter, reactToMoment, type Moment, type Momentous } from "../src/index.js";
 
 /** The games that mark moments. */
 const MOMENTOUS = ["bowling", "minigolf", "billiards", "carrom", "shuffleboard", "crokinole", "flickfootball", "chess", "checkers", "reversi", "dropfour", "tictactoe", "go", "combat", "yacht", "backgammon", "pig", "tenthousand", "shipcaptaincrew", "shutthebox", "liarsdice", "mancala", "dominoes", "ludo", "chinesecheckers", "snakes"];
@@ -61,4 +62,27 @@ describe("moments", () => {
       }
     }, 120_000);
   }
+});
+
+describe("bots talking about a moment", () => {
+  const cast = { bots: [1, 2, 3, 4, 5].map((seat, i) => ({ seat, name: Object.keys(PERSONAS)[i]! })) };
+  const always = () => 0;
+
+  it("crows over its own moment, and another cheers it; groans at its own bad one", () => {
+    const good = reactToMoment({ seat: 2, size: 3, mood: "good" }, cast, always);
+    expect(good.map((r) => r.seat)[0]).toBe(2);
+    expect(good).toHaveLength(2);
+    const bad = reactToMoment({ seat: 2, size: 1, mood: "bad" }, cast, always);
+    expect(bad[0]!.seat).toBe(2);
+    // A person's moment: only the others speak, one of them.
+    expect(reactToMoment({ seat: 0, size: 3, mood: "good" }, cast, always)).toHaveLength(1);
+    // Every persona has something to say, whatever their voice.
+    for (const name of Object.keys(PERSONAS)) expect(reactToMoment({ seat: 9, size: 3, mood: "good" }, { bots: [{ seat: 9, name }] }, always)).toHaveLength(1);
+    // A small one mostly passes without a word.
+    let said = 0;
+    let n = 7;
+    const rand = () => ((n = (n * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 400; i++) said += reactToMoment({ seat: 0, size: 1, mood: "good" }, cast, rand).length;
+    expect(said).toBeLessThan(200);
+  });
 });
