@@ -17,7 +17,7 @@
 import type { PlayStyle } from "@journey-to-code/rules";
 import { settleMatch, withOffers } from "./offers.js";
 import { cellName, chessCoords, type BoardGame, type BoardGrid, type BoardPiece, type BoardView } from "./board.js";
-import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface CheckersRules extends BaseRules {
   /** The board is size × size, with size ÷ 2 − 1 rows of men a side: 12 men on 8×8, 20 on 10×10. */
@@ -60,7 +60,7 @@ export interface CheckersPiece {
   id: number;
 }
 
-export interface CheckersState {
+export interface CheckersState extends Momentous {
   game: "checkers";
   rules: CheckersRules;
   seats: number;
@@ -368,6 +368,9 @@ function finish(s: CheckersState, seat: number, path: number[], over: number[], 
   } else s.quiet += 1;
   const key = keyOf(s);
   s.seen[key] = (s.seen[key] ?? 0) + 1;
+  if (over.length >= 3) markMoment(s, `Triple jump! ${over.length > 3 ? `(${over.length})` : ""}`.trim(), seat, 3);
+  else if (over.length === 2) markMoment(s, "Double jump!", seat, 2);
+  else if (crowned) markMoment(s, "King me! 👑", seat, 2);
   s.narration = `${who(seat)} ${over.length ? `jumps ${path.map((sq) => at(s, sq)).join("×")}${over.length > 1 ? `, taking ${over.length}` : ""}` : `moves ${at(s, path[0]!)} to ${at(s, to)}`}${crowned ? " and is crowned" : ""}`;
   if (!linesFor(g, gridOf(s), sideOf(s, s.turn)).length) endRound(s, seat, s.cells.some((p) => p?.o === s.turn) ? `${who(s.turn)} has no move left` : `${who(seat)} has taken every piece`);
   else if (s.seen[key]! >= 3) endRound(s, null, "The same position three times");
@@ -522,6 +525,7 @@ function view(s: CheckersState, seat: number): BoardView {
       ...(playing && s.rules.forced && capturing ? [s.rules.most ? "The biggest capture has to be taken" : s.jump ? "The capture has to be finished" : "A capture has to be taken"] : []),
       ...(playing && left <= Math.min(20, s.rules.quiet) ? [`A draw in ${Math.ceil(left / 2)} more move${left <= 2 ? "" : "s"} each without a capture`] : []),
     ],
+    moment: s.moment ?? null,
     narration: s.narration ?? (mine ? `You're ${colourOf(s, seat)}: you go first` : null),
     scores: s.wins.map((value, i) => ({ seats: [i], value })),
     result:

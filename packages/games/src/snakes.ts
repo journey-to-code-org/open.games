@@ -26,7 +26,7 @@
 // glyph says where they lead ("↑23", "↓6"); nothing ever rests on one.
 import type { PlayStyle } from "@journey-to-code/rules";
 import type { BoardGame, BoardGrid, BoardPiece, BoardTone, BoardView, CellShade } from "./board.js";
-import { careless, clone, GameError, nextRandom, pickRandom, rankSeats, who, type BaseRules, type Choice } from "./table.js";
+import { careless, clone, GameError, nextRandom, pickRandom, rankSeats, who, type BaseRules, type Choice, markMoment, type Momentous } from "./table.js";
 
 export interface SnakesRules extends BaseRules {
   /** "choice": two dice, and the counter moves by either or both. "one": one die, moved as it falls. */
@@ -212,7 +212,7 @@ export interface SnakesLast {
   shield?: boolean;
 }
 
-export interface SnakesState {
+export interface SnakesState extends Momentous {
   game: "snakes";
   rules: SnakesRules;
   seats: number;
@@ -390,6 +390,13 @@ function perform(s: SnakesState, seat: number, option: SnakesOption, thrown: str
   if (shield) line += ` and picks up a shield`;
   if (swapped.length) line += ` and swaps places with ${swapped.map(who).join(" and ")}`;
 
+  // Moments: a long ladder, a long snake (the longer the more so), a snake stopped by a shield.
+  const by = option.to - option.counted;
+  if (!portal && by >= 30) markMoment(s, `Up ${by}! 🪜`, seat, 3);
+  else if (!portal && by >= 10) markMoment(s, "Up the ladder! 🪜", seat, 2);
+  else if (!portal && by <= -30) markMoment(s, `Down ${-by}! 🐍`, seat, 3, "bad");
+  else if (!portal && by < 0) markMoment(s, "Down the snake! 🐍", seat, by <= -10 ? 2 : 1, "bad");
+  else if (shielded) markMoment(s, "Shield! The snake can't bite", seat, 2);
   if (option.to === END) {
     s.phase = "finished";
     s.narration = `${line}. ${who(seat)} wins!`;
@@ -710,6 +717,7 @@ function view(s: SnakesState, seat: number): BoardView {
           ...(s.rules.extras ? ["★ rolls again · 🛡 stops a snake · ◎ to the other portal"] : []),
         ],
     narration: s.narration,
+    moment: s.moment ?? null,
     scores: s.at.map((square, i) => ({ seats: [i], value: square })),
     result: over ? { key: "final", title, sides: s.at.map((_, i) => [i]), rows: [
             { label: "Ladders climbed", values: s.climbed.map((n) => (n ? `+${n}` : "—")) },

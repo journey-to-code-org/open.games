@@ -27,7 +27,7 @@ import type { PlayStyle } from "@journey-to-code/rules";
 import { settleMatch, withOffers } from "./offers.js";
 import type { BoardGame, BoardGrid, BoardPiece, BoardView } from "./board.js";
 import { BLACK, EMPTY, GoBoard, WHITE, boardFromCells, countGo, deadFromOwners, estimateOwners, goGeometry, goPrior, groupCells, handicapCells, searchGo, starPoints, type GoCount, type Stone } from "./goboard.js";
-import { careless, GameError, markReady, nextHandChoices, nextRandom, thinkFor, who, type BaseRules, type Choices, type SummaryRow, type ThinkBudget } from "./table.js";
+import { careless, GameError, markReady, nextHandChoices, nextRandom, thinkFor, who, type BaseRules, type Choices, type SummaryRow, type ThinkBudget, markMoment, momentAfter, type Momentous } from "./table.js";
 
 export interface GoRules extends BaseRules {
   /** The board is size × size lines. */
@@ -59,7 +59,7 @@ const KOMI = [0, 0.5, 5.5, 6, 6.5, 7, 7.5];
 /** What White is actually given at a table: the komi, or half a point when Black has a handicap. */
 export const komiOf = (r: Pick<GoRules, "komi" | "handicap">) => (r.handicap > 0 ? 0.5 : r.komi);
 
-export interface GoState {
+export interface GoState extends Momentous {
   game: "go";
   rules: GoRules;
   seats: number;
@@ -410,6 +410,7 @@ function apply(state: GoState, seat: number, move: GoMove): GoState {
     ko: b.ko ? b.g.cell[b.ko]! : null,
     captured,
     seen: state.rules.ko === "superko" ? [...state.seen, b.hash] : state.seen,
+    ...(b.taken >= 3 && !own ? momentAfter(state, `${b.taken} stones captured!`, seat, b.taken >= 6 ? 3 : 2) : b.taken && !own ? momentAfter(state, b.taken === 1 ? "Captured!" : "Two captured!", seat, 1) : {}),
     narration: `${who(seat)} plays ${goPoint(n, cell)}${b.taken ? (own ? `, and ${plural(b.taken, "stone")} of their own ${b.taken === 1 ? "comes" : "come"} off` : `, capturing ${plural(b.taken, "stone")}`) : ""}`,
   };
 }
@@ -511,6 +512,7 @@ function view(s: GoState, seat: number): BoardView {
       ...(s.rules.handicap >= 2 ? [`Black starts with ${s.rules.handicap} stones`] : []),
       ...(many ? [`Game ${s.round} of ${s.rules.games}`] : []),
     ],
+    moment: s.moment ?? null,
     narration: s.narration ?? (mine ? (s.rules.handicap >= 2 ? "Black has the handicap stones: you're White, and you go first" : "You're Black: you go first") : null),
     // A match is scored in games won. One game shows the count once there is one, and until then the stones taken.
     scores: (many ? s.wins : score ? score.totals : s.captured).map((value, i) => ({ seats: [i], value })),

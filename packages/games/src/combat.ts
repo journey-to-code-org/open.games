@@ -13,7 +13,7 @@
 import type { PlayStyle } from "@journey-to-code/rules";
 import { settleMatch, withOffers } from "./offers.js";
 import { cellAt, cellName, colOf, rowOf, type BoardGame, type BoardGrid, type BoardPiece, type BoardReserve, type BoardView } from "./board.js";
-import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules, type Choice } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules, type Choice, markMoment, type Momentous } from "./table.js";
 
 export type FleetId = "classic" | "admirals" | "quick";
 
@@ -69,7 +69,7 @@ export interface Ship {
   across: boolean;
 }
 
-export interface CombatState {
+export interface CombatState extends Momentous {
   game: "combat";
   rules: CombatRules;
   seats: number;
@@ -253,6 +253,7 @@ interface Seen {
   /** Placing: who is ready. */
   set: boolean[];
   ready: boolean[];
+  moment: CombatState["moment"];
   narration: string | null;
   /** Which way my next ship will lie. */
   across: boolean;
@@ -289,6 +290,7 @@ function seen(s: CombatState, me: number): Seen {
     set: s.set,
     ready: s.ready,
     narration: s.narration,
+    moment: s.moment ?? null,
     across: s.across[me]!,
     mine: s.fleets[me]!,
     incoming: s.shots[them]!,
@@ -411,6 +413,7 @@ function land(s: CombatState, seat: number, cells: number[]) {
     s.wins[seat]! += 1;
     s.roundWinner = seat;
     s.narration = `${who(seat)} sinks the last of ${who(them)}'s fleet${many ? ` and wins game ${s.round}` : ""}!`;
+    markMoment(s, "Fleet sunk! ⚓", seat, 3);
     s.phase = matchOver(s) ? "finished" : "scored";
     return;
   }
@@ -422,6 +425,10 @@ function land(s: CombatState, seat: number, cells: number[]) {
   const cry = s.rules.announce && down.length ? ` ${who(them)} says: “You sank my ${listed(down.map((ship) => shipName(ship.kind)))}!”` : "";
   const again = s.rules.again && !s.rules.salvo && hits > 0;
   s.narration = what + cry;
+  // Moments: a ship gone down (only when the rules have it said aloud: otherwise it is just a hit), or hits.
+  if (down.length && s.rules.announce) markMoment(s, `Sank the ${listed(down.map((ship) => shipName(ship.kind)))}! 💥`, seat, 2);
+  else if (hits >= 3) markMoment(s, `${hits} hits!`, seat, 1);
+  else if (hits && cells.length === 1) markMoment(s, "Hit!", seat, 1);
   if (!again) s.turn = them;
 }
 
@@ -583,6 +590,7 @@ function render(k: Seen): BoardView {
     choices: k.phase === "scored" ? nextHandChoices(k.ready, me, false, "Next game") : full ? { prompt: "", options: [{ label: due === 1 ? "Fire!" : `Fire all ${due}!`, move: { type: "fire" }, primary: true }] } : null,
     players: k.wins.map((_, i) => ({ line: wins(i), badge: k.phase === "shooting" && k.fresh && i === k.first ? "Shoots first" : undefined })),
     info: [...info, ...(rules.salvo && myTurn ? [`Shots marked: ${k.aims.length} of ${due}`] : [])],
+    moment: k.moment ?? null,
     narration: k.narration ?? (myTurn ? (rules.salvo ? `You shoot first: mark ${due} squares, then fire` : "You shoot first: tap a square") : null),
     result: many && done ? { key: `game-${k.round}`, title: scoreTitle, sides: [[0], [1]], rows: [{ label: "Wins", values: k.wins.map(String), tone: "total" }] } : null,
     over: over ? { winners: w, title: w.length > 1 ? "It's a draw!" : `${who(w[0]!)} wins${many ? ` ${k.wins[w[0]!]} to ${k.wins[other(w[0]!)]}` : ""}!` } : null,

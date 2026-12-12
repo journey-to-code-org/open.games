@@ -15,7 +15,7 @@ import { mulberry32, type PlayStyle } from "@journey-to-code/rules";
 import type { BoardGame, BoardView } from "./board.js";
 import { drink, newTally, type Tally } from "./drinks.js";
 import { drinkingField } from "./kit.js";
-import { careless, clone, GameError, nextRandom, rankSeats, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, nextRandom, rankSeats, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface TenThousandRules extends BaseRules {
   /** The score that starts the last round. */
@@ -88,7 +88,7 @@ function scoringCounts(counts: Counts, combos: boolean): number[] {
 
 // ---- The state ----------------------------------------------------------------------------------
 
-export interface TenThousandState {
+export interface TenThousandState extends Momentous {
   game: "tenthousand";
   rules: TenThousandRules;
   seats: number;
@@ -208,9 +208,11 @@ function apply(state: TenThousandState, seat: number, move: TenThousandMove): Te
     }
     const hot = !!now && now.left === TEN_THOUSAND_DICE && s.rolls > 0;
     if (throwDice(s)) {
+      if (hot) markMoment(s, "Hot dice! 🔥", seat, 2);
       s.narration = hot ? `Hot dice! ${who(seat)} rolls all six again with ${s.pot} made` : s.rolls === 1 ? `${who(seat)} rolls` : `${who(seat)} rolls ${now!.left === 1 ? "the last die" : `${now!.left} dice`} with ${s.pot} made`;
       return s;
     }
+    markMoment(s, s.pot >= 1000 ? `Bust! Lost ${s.pot}` : "Bust!", seat, s.pot >= 1000 ? 2 : 1, "bad");
     s.narration = `${who(seat)} busts${s.pot ? ` and loses ${s.pot}` : ""}` + (rules.drinking ? ` · ${drink(s.tally, [seat], 1)}` : "");
     pass(s);
     return s;
@@ -222,6 +224,8 @@ function apply(state: TenThousandState, seat: number, move: TenThousandMove): Te
   const s = clone(state);
   s.scores[seat]! += now.total;
   s.narration = `${who(seat)} banks ${now.total}`;
+  if (now.total >= 2000) markMoment(s, `Banks ${now.total}!`, seat, 2);
+  else if (now.total >= 1000) markMoment(s, `Banks ${now.total}`, seat, 1);
   if (s.closer === null && s.scores[seat]! >= rules.target) {
     s.closer = seat;
     s.narration += ` and reaches ${rules.target}: everyone else has one more turn`;
@@ -459,6 +463,7 @@ function view(s: TenThousandState, seat: number): BoardView {
       ...(rules.drinking && !over ? ["🍺 Bust: you drink"] : []),
     ],
     narration: s.narration,
+    moment: s.moment ?? null,
     scores: s.scores.map((value, i) => ({ seats: [i], value })),
     result: over
       ? {

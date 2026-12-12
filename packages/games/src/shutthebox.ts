@@ -15,7 +15,7 @@ import { mulberry32, type PlayStyle } from "@journey-to-code/rules";
 import type { BoardGame, BoardGrid, BoardView } from "./board.js";
 import { drink, newTally, type Tally } from "./drinks.js";
 import { drinkingField } from "./kit.js";
-import { careless, clone, GameError, nextRandom, rankSeats, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, nextRandom, rankSeats, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface ShutTheBoxRules extends BaseRules {
   /** How many tiles are in the box: 1 to 9, or 1 to 12. */
@@ -35,7 +35,7 @@ const ROUNDS = [1, 3, 5];
 /** One die may be rolled once the open tiles add up to this or less. */
 export const SHUT_THE_BOX_ONE_DIE = 6;
 
-export interface ShutTheBoxState {
+export interface ShutTheBoxState extends Momentous {
   game: "shutthebox";
   rules: ShutTheBoxRules;
   seats: number;
@@ -171,7 +171,12 @@ function apply(state: ShutTheBoxState, seat: number, move: ShutTheBoxMove): Shut
     if (waysToMake(maskOf(s.open), total).length) {
       s.need = total;
       s.narration = `${who(seat)} rolls ${total}`;
-    } else finish(s, seat, `${who(seat)} rolls ${total} and can't make it: ${shutTheBoxOpen(s)} left`);
+    } else {
+      const left = shutTheBoxOpen(s);
+      if (left >= 20) markMoment(s, `Stuck with ${left}`, seat, 1, "bad");
+      else if (left <= 5) markMoment(s, `Only ${left} left!`, seat, 2);
+      finish(s, seat, `${who(seat)} rolls ${total} and can't make it: ${left} left`);
+    }
     return s;
   }
 
@@ -195,7 +200,10 @@ function apply(state: ShutTheBoxState, seat: number, move: ShutTheBoxMove): Shut
   const shut = s.chosen.map((i) => i + 1).sort((a, b) => a - b);
   s.chosen = [];
   s.narration = `${who(seat)} shuts ${shut.length > 1 ? `${shut.slice(0, -1).join(", ")} and ${shut.at(-1)}` : shut[0]}`;
-  if (!s.open.some(Boolean)) finish(s, seat, `${who(seat)} shuts the box!`);
+  if (!s.open.some(Boolean)) {
+    markMoment(s, "Shut the box! 📦", seat, 3);
+    finish(s, seat, `${who(seat)} shuts the box!`);
+  }
   return s;
 }
 
@@ -335,6 +343,7 @@ function view(s: ShutTheBoxState, seat: number): BoardView {
       ...(rules.drinking && !over && s.seats > 1 ? ["🍺 Left with the most: you drink"] : []),
     ],
     narration: s.narration,
+    moment: s.moment ?? null,
     scores: s.left.map((value, i) => ({ seats: [i], value })),
     result: over
       ? {

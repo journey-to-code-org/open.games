@@ -14,7 +14,7 @@
 // shaded "dark" with a "light" place for each token, and the stars are shaded "spot". The die is the board kit's `dice`, thrown from the game's seeded random source.
 import type { PlayStyle } from "@journey-to-code/rules";
 import type { BoardGame, BoardGrid, BoardPiece, BoardTone, BoardView, CellShade } from "./board.js";
-import { careless, clone, GameError, nextRandom, pickRandom, rankSeats, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, nextRandom, pickRandom, rankSeats, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface LudoRules extends BaseRules {
   /** Tokens each: four, or two for a quick game. */
@@ -81,7 +81,7 @@ function cellOf(corner: number, steps: number, slot: number): number {
 
 // ---- The state ----------------------------------------------------------------------------------
 
-export interface LudoState {
+export interface LudoState extends Momentous {
   game: "ludo";
   rules: LudoRules;
   seats: number;
@@ -162,6 +162,7 @@ function apply(state: LudoState, seat: number, move: LudoMove): LudoState {
     s.sixes = s.die === 6 ? s.sixes + 1 : 0;
     if (s.sixes === 3) {
       s.narration = `${who(seat)} rolls a third six in a row, and the turn passes`;
+      markMoment(s, "Three sixes: turn over!", seat, 1, "bad");
       pass(s);
       return s;
     }
@@ -202,7 +203,8 @@ function apply(state: LudoState, seat: number, move: LudoMove): LudoState {
     let sent = 0;
     s.tokens[hit.seat] = s.tokens[hit.seat]!.map((steps) => (trackOf(theirs, steps) === track ? (sent++, -1) : steps));
     line += ` and sends ${who(hit.seat)}'s ${sent > 1 ? `${sent} tokens` : "token"} back to the yard`;
-  }
+    markMoment(s, sent > 1 ? `Sent ${sent} home! 💥` : "Back to the yard! 💥", seat, sent > 1 ? 3 : 2);
+  } else if (to === HOME) markMoment(s, "Home! 🏠", seat, 1);
   if (s.tokens[seat]!.every((steps) => steps === HOME)) {
     s.phase = "finished";
     s.rolled = false;
@@ -362,6 +364,7 @@ function view(s: LudoState, seat: number): BoardView {
       ...(over || !s.rules.safe ? [] : ["Stars are safe"]),
     ],
     narration: s.narration,
+    moment: s.moment ?? null,
     scores: s.tokens.map((_, i) => ({ seats: [i], value: home(i) })),
     result: over ? { key: "final", title, sides: s.tokens.map((_, i) => [i]), rows: [{ label: "Tokens home", values: s.tokens.map((_, i) => String(home(i))), tone: "total" as const }] } : null,
     over: over ? { winners: winnersOf(s), title } : null,

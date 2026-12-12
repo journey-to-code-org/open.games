@@ -17,7 +17,7 @@
 import { PHYSICS_VERSION, POOL_TABLE, simulate, type Body, type World } from "@journey-to-code/physics";
 import type { PlayStyle } from "@journey-to-code/rules";
 import { angleTo, restOf, type ShotMove, type SportBody, type SportGame, type SportLook, type SportShot, type SportTone, type SportView } from "./sport.js";
-import { careless, clone, GameError, nextRandom, shuffled, thinkFor, who, type BaseRules, type RuleField } from "./table.js";
+import { careless, clone, GameError, nextRandom, shuffled, thinkFor, who, type BaseRules, type RuleField, markMoment, type Momentous } from "./table.js";
 
 // ---- The table ---------------------------------------------------------------------------------
 
@@ -119,7 +119,7 @@ export const eightBallCalled: BilliardsRules = { id: "called", name: "Eight-ball
 export const nineBall: BilliardsRules = { id: "nine", name: "Nine-ball", game: "nine", call: false, ballInHand: true, eightScratch: "foul" };
 const PRESETS = [eightBall, eightBallCalled, nineBall];
 
-export interface BilliardsState {
+export interface BilliardsState extends Momentous {
   game: "billiards";
   rules: BilliardsRules;
   seats: number;
@@ -333,6 +333,15 @@ function apply(state: BilliardsState, seat: number, move: BilliardsMove): Billia
     }
   }
 
+  // Moments: the game ball down (or down too soon), a scratch, a big break, two or more in one shot.
+  const counted = s.potted[team] - state.potted[team];
+  if (s.phase === "finished") {
+    const won = s.winners?.includes(seat);
+    markMoment(s, won ? (s.rules.game === "nine" ? "The 9 goes down! 🎱" : "Eight ball! 🎱") : "The 8, too soon!", seat, won ? 3 : 2, won ? "good" : "bad");
+  } else if (scratch) markMoment(s, "Scratch!", seat, 1, "bad");
+  else if (wasBreak && counted >= 2) markMoment(s, "What a break!", seat, 2);
+  else if (counted >= 2) markMoment(s, counted >= 3 ? `${counted} in one shot!` : "Two in one shot!", seat, 2);
+
   if (rerack) {
     s.world = { ...s.world, bodies: [headSpot(), ...rack(s.rules.game, s)] };
     s.inHand = true;
@@ -470,6 +479,7 @@ function view(s: BilliardsState, seat: number): SportView {
       badge: playing && s.turn === i ? (s.inHand ? (s.breaking ? "Breaking" : "Ball in hand") : "Shooting") : undefined,
     })),
     info: [NAMES[s.rules.game], ...(s.rules.game === "eight" && playing && !s.groups[0] && !s.groups[1] && !s.breaking ? ["Table open"] : []), ...(s.rules.game === "nine" && playing ? [`Hit the ${targets(s, teamOf(s.turn))[0]} first`] : []), ...(s.inHand && playing ? [s.breaking ? "Break from behind the head string" : s.rules.ballInHand ? "Ball in hand" : "Cue ball behind the head string"] : [])],
+    moment: s.moment ?? null,
     narration: s.narration ?? (playing ? "Pick your spot, aim and shoot." : null),
     scores: [0, 1].map((t) => ({ seats: teamSeatsOf(s.seats, t), value: s.potted[t]! })).filter((x) => x.seats.length),
     result: null,

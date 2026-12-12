@@ -8,7 +8,7 @@
 import type { PlayStyle } from "@journey-to-code/rules";
 import { settleMatch, withOffers } from "./offers.js";
 import { cellAt, cellName, chessCoords, colOf, lineThrough, rowOf, type BoardGame, type BoardGrid, type BoardPiece, type BoardView } from "./board.js";
-import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface TicTacToeRules extends BaseRules {
   /** One board, or Ultimate's nine small ones (always 3×3 each, three in a row). */
@@ -33,7 +33,7 @@ const SIZES = [3, 4, 5, 6, 7, 9, 11, 13, 15];
 /** A cell: the seat whose mark is there, or null. */
 type Mark = number | null;
 
-export interface TicTacToeState {
+export interface TicTacToeState extends Momentous {
   game: "tictactoe";
   rules: TicTacToeRules;
   seats: number;
@@ -175,6 +175,7 @@ function apply(state: TicTacToeState, seat: number, move: TicTacToeMove): TicTac
   if (end === "won") {
     s.wins[seat]! += 1;
     s.roundWinner = seat;
+    markMoment(s, "Three in a row!", seat, 2);
   } else s.draws += 1;
   const many = s.rules.games > 1;
   s.narration = end === "won" ? `${who(seat)} wins${many ? ` game ${s.round}` : ""}!` : many ? `Game ${s.round} is a draw` : "It's a draw!";
@@ -255,6 +256,7 @@ function view(s: TicTacToeState, seat: number): BoardView {
     choices: s.phase === "scored" ? nextHandChoices(s.ready, seat, false, "Next game") : null,
     players: s.wins.map((wins, i) => ({ line: many ? `${wins} win${wins === 1 ? "" : "s"}` : "", piece: markOf(s, i), badge: s.phase === "playing" && s.last === null && i === s.first ? "Goes first" : undefined })),
     info: [goal(s.rules), ...(many ? [`Game ${s.round} of ${s.rules.games}`] : []), ...(ultimate(s) && s.phase === "playing" ? [s.forced === null ? "Play in any open board" : `Play in the ${spotName(s.forced)} board`] : [])],
+    moment: s.moment ?? null,
     narration: s.narration ?? (mine ? "You're X: you go first" : null),
     scores: s.wins.map((value, i) => ({ seats: [i], value })),
     result:

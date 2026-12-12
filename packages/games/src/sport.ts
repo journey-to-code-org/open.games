@@ -16,7 +16,7 @@
 // ball a player; eight-ball has sixteen bodies and you strike the cue ball; Carrom's striker and
 // a bowling ball are bigger, heavier bodies in the same list.
 import type { Body, Point, Shape, Shot, World } from "@journey-to-code/physics";
-import type { BaseRules, Choices, GameOver, RoundResult, Scores, ScoreSheet, SportGameId, TableGame } from "./table.js";
+import type { BaseRules, Choices, GameOver, Moment, RoundResult, Scores, ScoreSheet, SportGameId, TableGame } from "./table.js";
 
 /**
  * Lengths in a sport's world are tenths of a millimetre, as in the physics core's examples, so a
@@ -296,6 +296,8 @@ export interface SportView {
   info: string[];
   /** What just happened, in words. */
   narration: string | null;
+  /** The latest moment worth making something of (a strike, a Yacht, checkmate): see `Moment`. */
+  moment?: Moment | null;
   scores: Scores;
   /** After a hole or a frame, until everyone moves on; and with `over`, the final summary. */
   result: RoundResult | null;

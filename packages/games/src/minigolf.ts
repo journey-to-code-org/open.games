@@ -43,7 +43,7 @@ import { PHYSICS_VERSION, simulate, type Point, type Shape, type World } from "@
 import type { PlayStyle } from "@journey-to-code/rules";
 import { BALL_RADIUS, courseOf, COURSES, holeWorld, type GolfHole, type PlacedBall } from "./minigolfcourse.js";
 import { angleTo, restOf, type ShotMove, type SportBody, type SportCard, type SportGame, type SportGhost, type SportShot, type SportTone, type SportView } from "./sport.js";
-import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, rankSeats, thinkFor, who, type BaseRules, type RoundResult } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, rankSeats, thinkFor, who, type BaseRules, type RoundResult, markMoment, type Momentous } from "./table.js";
 
 export interface MiniGolfRules extends BaseRules {
   /** Which course (see COURSES). */
@@ -82,7 +82,7 @@ export interface GolfBall {
   done: "holed" | "pickup" | null;
 }
 
-export interface MiniGolfState {
+export interface MiniGolfState extends Momentous {
   game: "minigolf";
   rules: MiniGolfRules;
   seats: number;
@@ -249,16 +249,22 @@ function apply(state: MiniGolfState, seat: number, move: MiniGolfMove): MiniGolf
     mine.y = at.y;
     const name = scoreName(mine.strokes, h.par);
     s.narration = mine.strokes === 1 ? `${who(seat)} makes a hole in one!` : `${who(seat)} holes out in ${mine.strokes}${/^\d/.test(name) ? "" : `: ${name}`}`;
+    const under = h.par - mine.strokes;
+    if (mine.strokes === 1) markMoment(s, "Hole in one! ⛳", seat, 3);
+    else if (under >= 2) markMoment(s, "Eagle! 🦅", seat, 2);
+    else if (under === 1) markMoment(s, "Birdie! 🐦", seat, 1);
   } else if (at.out !== undefined) {
     // Wet, or off the course: the ball goes back to where it was struck from, at a cost.
     mine.strokes += s.rules.penalty;
     const cost = s.rules.penalty ? `, plus ${strokesText(s.rules.penalty)}` : "";
     s.narration = `${who(seat)} ${at.out === "bounds" ? "is off the course" : "finds the water"}: back where it was${cost}`;
+    markMoment(s, at.out === "bounds" ? "Off the course!" : "Splash! 💦", seat, 1, "bad");
   } else {
     mine.x = at.x;
     mine.y = at.y;
     const lipped = played.events.some((e) => e.type === "skip" && e.body === shot.body);
     s.narration = lipped ? `${who(seat)} runs it over the cup: too fast to drop` : `${who(seat)} putts`;
+    if (lipped) markMoment(s, "Lipped out!", seat, 1, "bad");
   }
   if (!mine.done && mine.strokes >= s.rules.limit) {
     mine.done = "pickup";
@@ -381,6 +387,7 @@ function view(s: MiniGolfState, seat: number): SportView {
       badge: onTee && !together && s.seats > 1 && i === s.first ? "Tees off first" : undefined,
     })),
     info: [`Hole ${s.hole + 1} of ${holes.length}`, `Par ${h.par}`, ...(playing && !mine.done ? [`Stroke ${mine.strokes + 1} of ${s.rules.limit}`] : [])],
+    moment: s.moment ?? null,
     narration: s.narration ?? (playing ? h.tip : null),
     scores: s.balls.map((_, i) => ({ seats: [i], value: totalOf(s, i) })),
     result: resultOf(s),

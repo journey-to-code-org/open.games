@@ -15,7 +15,7 @@
 // along the row and one diagonally each way. Every cell that isn't a hole is shaded "none".
 import type { PlayStyle } from "@journey-to-code/rules";
 import type { BoardGame, BoardGrid, BoardPiece, BoardTone, BoardView, CellShade } from "./board.js";
-import { careless, clone, GameError, nextRandom, pickRandom, thinkFor, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, nextRandom, pickRandom, thinkFor, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface ChineseCheckersRules extends BaseRules {
   /** Turns each before the game is called for whoever is furthest on. */
@@ -90,7 +90,7 @@ const across = (point: number) => (point + 3) % 6;
 
 // ---- The state ----------------------------------------------------------------------------------
 
-export interface ChineseCheckersState {
+export interface ChineseCheckersState extends Momentous {
   game: "chinesecheckers";
   rules: ChineseCheckersRules;
   seats: number;
@@ -211,6 +211,8 @@ function apply(state: ChineseCheckersState, seat: number, move: ChineseCheckersM
   s.moves += 1;
   const jumps = starDistance(from, to) > 1 || via.length ? via.length + 1 : 0;
   s.narration = jumps > 1 ? `${who(seat)} jumps ${jumps} times` : jumps ? `${who(seat)} jumps` : `${who(seat)} moves`;
+  if (jumps >= 5) markMoment(s, `${jumps} hops in a row! 🐸`, seat, 3);
+  else if (jumps >= 3) markMoment(s, `${jumps} hops!`, seat, 2);
   if (isHome(s, seat)) {
     s.phase = "finished";
     s.ended = "home";
@@ -321,6 +323,7 @@ function view(s: ChineseCheckersState, seat: number): BoardView {
     // What each seat plays with: a table colours its point to match.
     players: s.pegs.map((_, i) => ({ line: `${standing(s, i).home} of 10 home`, piece: { owner: i, kind: "peg", glyph: "●", label: `${COLOUR[i]} peg`, tone: TONES[i] } })),
     info: ["Get all ten pegs into the point across from you", ...(over ? [] : [turnsLeft <= 10 ? `${turnsLeft} turn${turnsLeft === 1 ? "" : "s"} each left` : `${s.rules.turns} turns each`])],
+    moment: s.moment ?? null,
     narration: s.narration ?? (mine ? "You go first: tap a peg, then where it goes" : null),
     scores: s.pegs.map((_, i) => ({ seats: [i], value: standing(s, i).home })),
     result: over ? { key: "final", title: overTitle(s), sides: s.pegs.map((_, i) => [i]), rows: [{ label: "Pegs home", values: s.pegs.map((_, i) => String(standing(s, i).home)), tone: "total" as const }] } : null,

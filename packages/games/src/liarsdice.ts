@@ -14,7 +14,7 @@ import type { PlayStyle } from "@journey-to-code/rules";
 import type { BoardGame, BoardView } from "./board.js";
 import { drink, newTally, type Tally } from "./drinks.js";
 import { drinkingField } from "./kit.js";
-import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, who, type BaseRules, type Choice } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, who, type BaseRules, type Choice, markMoment, type Momentous } from "./table.js";
 
 export interface LiarsDiceRules extends BaseRules {
   /** How many dice everyone starts with. */
@@ -45,7 +45,7 @@ export interface LiarsDiceBid {
   face: number;
 }
 
-export interface LiarsDiceState {
+export interface LiarsDiceState extends Momentous {
   game: "liarsdice";
   rules: LiarsDiceRules;
   seats: number;
@@ -174,6 +174,9 @@ function apply(state: LiarsDiceState, seat: number, move: LiarsDiceMove): LiarsD
   const found = countOf(rules, s.hands, bid.face);
   const loser = found >= bid.count ? seat : bid.seat;
   s.called = { caller: seat, bid, found, loser, hands: clone(s.hands) };
+  // The call: caught out, or the bid was true all along (exactly true, the more so).
+  if (loser === bid.seat) markMoment(s, "Caught bluffing! 🤥", seat, 2);
+  else markMoment(s, found === bid.count ? "Spot on! The bid was true" : "The bid was true!", bid.seat, found === bid.count ? 2 : 1);
   s.narration =
     `${who(seat)} calls ${who(bid.seat)} a liar on ${say(bid)}: there ${found === 1 ? "is" : "are"} ${found === 0 ? `no ${FACE_MANY[bid.face]}` : say({ count: found, face: bid.face })}, so ${who(loser)} loses a die` +
     (rules.drinking ? ` · ${drink(s.tally, [loser], 1)}` : "");
@@ -281,6 +284,7 @@ function view(s: LiarsDiceState, seat: number): BoardView {
       ...(rules.drinking && !over ? ["🍺 Lose a die: you drink"] : []),
     ],
     narration: s.narration,
+    moment: s.moment ?? null,
     scores: s.hands.map((dice, i) => ({ seats: [i], value: dice.length })),
     result: null,
     over: over ? { winners: winnersOf(s), title: `${who(winnersOf(s)[0]!)} wins!` } : null,

@@ -11,7 +11,7 @@ import type { PlayStyle } from "@journey-to-code/rules";
 import type { BoardGame, BoardView } from "./board.js";
 import { drink, newTally, type Tally } from "./drinks.js";
 import { drinkingField } from "./kit.js";
-import { careless, clone, GameError, nextRandom, rankSeats, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, nextRandom, rankSeats, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface PigRules extends BaseRules {
   /** The score that wins. */
@@ -29,7 +29,7 @@ export const drinkingPig: PigRules = { ...classicPig, id: "pig-drinking", name: 
 const PRESETS = [classicPig, twoDicePig, quickPig, drinkingPig];
 const TARGETS = [50, 100, 200];
 
-export interface PigState {
+export interface PigState extends Momentous {
   game: "pig";
   rules: PigRules;
   seats: number;
@@ -95,6 +95,7 @@ function apply(state: PigState, seat: number, move: PigMove): PigState {
     }
     const lost = s.pot;
     let line = `${who(seat)} rolls a one${lost ? ` and loses ${lost}` : ""}`;
+    markMoment(s, ones === 2 ? "Snake eyes! 🐍" : lost >= 20 ? `Lost ${lost}! 🐷` : "A one! 🐷", seat, ones === 2 || lost >= 20 ? 2 : 1, "bad");
     if (ones === 2) {
       line = `${who(seat)} rolls two ones${s.scores[seat]! + lost ? " and loses everything" : ""}`;
       s.scores[seat] = 0;
@@ -108,6 +109,8 @@ function apply(state: PigState, seat: number, move: PigMove): PigState {
   if (s.rolls === 0) throw new GameError("Roll first.");
   s.scores[seat]! += s.pot;
   s.narration = `${who(seat)} banks ${s.pot}`;
+  if (s.pot >= 30) markMoment(s, `Banks ${s.pot}!`, seat, 2);
+  else if (s.pot >= 20) markMoment(s, `Banks ${s.pot}`, seat, 1);
   if (s.scores[seat]! >= rules.target) {
     s.phase = "finished";
     s.turns += 1;
@@ -191,6 +194,7 @@ function view(s: PigState, seat: number): BoardView {
       ...(rules.drinking && !over ? ["🍺 Roll a one: you drink"] : []),
     ],
     narration: s.narration,
+    moment: s.moment ?? null,
     scores: s.scores.map((value, i) => ({ seats: [i], value })),
     result: over
       ? {

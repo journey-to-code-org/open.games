@@ -12,7 +12,7 @@ Play a whole game from code: no screen, no server.
 npm install @journey-to-code/games @journey-to-code/rules
 ```
 
-Node 22.12 or later. `@journey-to-code/rules` holds the computer players' personas and the seeded random source every game shares.
+Node 22.12 or later. `@journey-to-code/rules` holds the computer players' personas (with lines for a moment at any game: `reactToMoment`) and the seeded random source every game shares.
 
 ## Play a game
 

@@ -17,7 +17,7 @@
 // that could go at either end is picked up first, and then the end is chosen with a button.
 import type { PlayStyle } from "@journey-to-code/rules";
 import type { BoardGame, BoardGrid, BoardPiece, BoardView } from "./board.js";
-import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, rankSeats, shuffled, thinkFor, who, type BaseRules, type Choice } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, rankSeats, shuffled, thinkFor, who, type BaseRules, type Choice, markMoment, type Momentous } from "./table.js";
 
 export interface DominoesRules extends BaseRules {
   /** The score that wins the game. */
@@ -44,7 +44,7 @@ export interface LaidDomino {
 }
 export type DominoEnd = "left" | "right";
 
-export interface DominoesState {
+export interface DominoesState extends Momentous {
   game: "dominoes";
   rules: DominoesRules;
   seats: number;
@@ -184,6 +184,7 @@ function settle(s: DominoesState, blocked: boolean) {
   s.held = null;
   const line = winner === null ? `The line is blocked and ${lightest.map(who).join(" and ")} are level on ${least}: nobody scores` : blocked ? `The line is blocked. ${who(winner)} has the lightest hand and scores ${points}` : `${who(winner)} is out and scores ${points}`;
   s.narration = s.narration && !blocked ? `${s.narration}. ${line}` : line;
+  if (winner !== null && !blocked) markMoment(s, points >= 30 ? `Domino! +${points}` : "Domino!", winner, points >= 30 ? 3 : 2);
   s.phase = s.scores.some((n) => n >= s.rules.target) ? "finished" : "scored";
 }
 
@@ -203,6 +204,7 @@ function place(s: DominoesState, seat: number, index: number, end: DominoEnd) {
     const sum = dominoEndSum(s.line);
     if (sum > 0 && sum % 5 === 0) {
       s.scores[seat]! += sum;
+      markMoment(s, `Fives: +${sum}!`, seat, sum >= 20 ? 2 : 1);
       s.narration += `: the ends make ${sum}, and ${who(seat)} scores ${sum}`;
       if (s.scores[seat]! >= s.rules.target) {
         // Enough to win, there and then.
@@ -426,6 +428,7 @@ function view(s: DominoesState, seat: number): BoardView {
       ...(playing && ends ? [rules.fives ? `Ends: ${ends[0]} and ${ends[1]}, making ${dominoEndSum(s.line)}` : `Ends: ${ends[0]} and ${ends[1]}`] : []),
     ],
     narration: s.narration,
+    moment: s.moment ?? null,
     scores: s.scores.map((value, i) => ({ seats: [i], value })),
     result:
       !playing && round

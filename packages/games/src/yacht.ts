@@ -21,7 +21,7 @@ import { mulberry32, type PlayStyle } from "@journey-to-code/rules";
 import type { BoardDice, BoardGame, BoardView } from "./board.js";
 import { drink, newTally, type Tally } from "./drinks.js";
 import { drinkingField } from "./kit.js";
-import { careless, clone, GameError, nextRandom, rankSeats, who, type BaseRules, type RoundResult, type ScoreSheet } from "./table.js";
+import { careless, clone, GameError, nextRandom, rankSeats, who, type BaseRules, type RoundResult, type ScoreSheet, markMoment, type Momentous } from "./table.js";
 
 export interface YachtRules extends BaseRules {
   /** Which scorecard. */
@@ -168,7 +168,7 @@ export interface YachtHand {
   done: boolean;
 }
 
-export interface YachtState {
+export interface YachtState extends Momentous {
   game: "yacht";
   rules: YachtRules;
   seats: number;
@@ -313,7 +313,9 @@ function apply(state: YachtState, seat: number, move: YachtMove): YachtState {
       const others = Array.from({ length: s.seats }, (_, i) => i).filter((i) => i !== seat);
       const shots = rules.drinking && others.length ? ` · ${drink(s.tally, others, 1)}` : "";
       s.narration = `${who(seat)} rolls a ${yachtName(rules)}!${shots}`;
-    } else if (!together(s)) s.narration = `${who(seat)} ${hand.rolls === 1 ? "rolls" : hand.rolls === YACHT_ROLLS ? "rolls for the last time" : "rolls again"}`;
+      markMoment(s, `${yachtName(rules)}! 🎲`, seat, 3);
+    } else if (!together(s) && new Set(hand.dice).size === 5 && Math.max(...hand.dice) - Math.min(...hand.dice) === 4) markMoment(s, "A straight!", seat, 1);
+    if (!five && !together(s)) s.narration = `${who(seat)} ${hand.rolls === 1 ? "rolls" : hand.rolls === YACHT_ROLLS ? "rolls for the last time" : "rolls again"}`;
     return s;
   }
 
@@ -348,6 +350,7 @@ function apply(state: YachtState, seat: number, move: YachtMove): YachtState {
   if (jokerOf(s, seat, counts) && s.sheets[seat]![boxes.findIndex((b) => b.id === "yacht")] === 50) {
     s.extra[seat]! += 1;
     line += `, and ${YACHT_BONUS} for another ${yachtName(rules)}`;
+    markMoment(s, `Another ${yachtName(rules)}! +${YACHT_BONUS}`, seat, 3);
   }
   s.sheets[seat]![box] = option.score;
   if (rules.drinking && option.score === 0) line += ` · ${drink(s.tally, [seat], 1)}`;
@@ -480,6 +483,7 @@ function view(s: YachtState, seat: number): BoardView {
       ...(rules.drinking && !over ? ["🍺 Five of a kind: the others drink", "🍺 A zero: you drink"] : []),
     ],
     narration: s.narration,
+    moment: s.moment ?? null,
     scores: totals(s).map((value, i) => ({ seats: [i], value })),
     result: over ? resultOf(s) : null,
     over: over ? { winners: w, title: overTitle(s, w) } : null,

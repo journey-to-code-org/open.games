@@ -9,7 +9,7 @@
 import type { PlayStyle } from "@journey-to-code/rules";
 import { settleMatch, withOffers } from "./offers.js";
 import { cellName, DIRECTIONS, type BoardGame, type BoardGrid, type BoardPiece, type BoardView } from "./board.js";
-import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface ReversiRules extends BaseRules {
   /** The board is size × size. */
@@ -31,7 +31,7 @@ const SIZES = [6, 8, 10];
 /** A cell: the seat whose disc is there, or null. */
 type Disc = number | null;
 
-export interface ReversiState {
+export interface ReversiState extends Momentous {
   game: "reversi";
   rules: ReversiRules;
   seats: number;
@@ -178,6 +178,11 @@ function apply(state: ReversiState, seat: number, move: ReversiMove): ReversiSta
   s.passed = null;
   // (The table turns "{0} plays" into "You play" for the player it names; one verb each keeps that right.)
   const played = `${who(seat)} plays ${cellName(gridOf(n), cell)}, flipping ${flips.length}`;
+  // Moments: a corner taken, a big flip.
+  const corner = [0, n - 1, n * (n - 1), n * n - 1].includes(cell);
+  if (flips.length >= 8) markMoment(s, `${flips.length} flipped!`, seat, 2);
+  else if (corner) markMoment(s, "Takes a corner!", seat, 1);
+  else if (flips.length >= 5) markMoment(s, `${flips.length} flipped!`, seat, 1);
   if (legalMoves(s.cells, n, other(seat)).length) {
     s.turn = other(seat);
     s.narration = played;
@@ -277,6 +282,7 @@ function view(s: ReversiState, seat: number): BoardView {
       badge: s.phase !== "playing" ? undefined : s.passed === i ? "No move" : s.last === null && i === s.first ? "Goes first" : undefined,
     })),
     info: ["Most discs wins", ...(many ? [`Game ${s.round} of ${s.rules.games}`] : []), ...(s.rules.hints ? [] : ["Find your own moves: a disc must flip at least one"])],
+    moment: s.moment ?? null,
     narration: s.narration ?? (mine ? "You're dark: you go first" : null),
     // One game is scored in discs; a match in games won, with the discs under each name.
     scores: (many ? s.wins : discs).map((value, i) => ({ seats: [i], value })),

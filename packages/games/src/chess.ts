@@ -19,7 +19,7 @@ import type { PlayStyle } from "@journey-to-code/rules";
 import { settleMatch, withOffers } from "./offers.js";
 import { cellName, chessCoords, type BoardChange, type BoardGame, type BoardGrid, type BoardPiece, type BoardRecord, type BoardView } from "./board.js";
 import { BISHOP, BLACK, FLAG_CASTLE_K, FLAG_CASTLE_Q, FLAG_DOUBLE, FLAG_EP, KING, KNIGHT, MATE, PAWN, Position, QUEEN, ROOK, WHITE, cellOf, evaluate, moveFlag, moveFrom, movePromo, moveTo, perft, positionKey, think, type ChessSetup, type SearchResult } from "./chesscore.js";
-import { careless, GameError, markReady, nextHandChoices, nextRandom, thinkFor, who, type BaseRules, type GameDeadline, type MoveTime, type ThinkBudget } from "./table.js";
+import { careless, GameError, markReady, nextHandChoices, nextRandom, thinkFor, who, type BaseRules, type GameDeadline, type MoveTime, type ThinkBudget, markMoment, type Momentous } from "./table.js";
 
 export interface ChessRules extends BaseRules {
   /** The starting row: the classic one, or one of Chess960's drawn by lot (the same for both sides). */
@@ -89,7 +89,7 @@ export interface ChessPly {
   check?: number;
 }
 
-export interface ChessState {
+export interface ChessState extends Momentous {
   game: "chess";
   rules: ChessRules;
   seats: number;
@@ -418,6 +418,8 @@ function carryOut(s: ChessState, pos: Position, moves: readonly number[], m: num
   const changes: ChessChange[] = [];
   let san = sanOf(pos, moves, m);
   let said: string;
+  /** What this move did worth a moment, apart from check and mate: a queen taken, a pawn promoted. */
+  let feat: string | null = null;
   if (flag === FLAG_CASTLE_K || flag === FLAG_CASTLE_Q) {
     const rf = s.castling[colour * 2 + flag - FLAG_CASTLE_K]!;
     const rt = (to & ~7) + (flag === FLAG_CASTLE_K ? 5 : 3);
@@ -442,6 +444,7 @@ function carryOut(s: ChessState, pos: Position, moves: readonly number[], m: num
     s.cells[to] = becomes ? { ...piece, k: becomes } : piece;
     changes.push({ id: piece.id, from, to, ...(becomes ? { was: { c: piece.c, k: piece.k } } : {}) });
     said = describeMove(piece.k, from, to, captured?.k ?? null, becomes) + (flag === FLAG_EP ? " in passing" : "");
+    feat = becomes === "q" ? "Promoted to a queen! ♛" : becomes ? "Promoted!" : captured?.k === "q" ? "Takes the queen!" : flag === FLAG_EP ? "En passant!" : null;
   }
   pos.make(m);
   const rights = pos.castle;
@@ -462,6 +465,9 @@ function carryOut(s: ChessState, pos: Position, moves: readonly number[], m: num
   const key = keyOf(s, replies);
   s.seen[key] = (s.seen[key] ?? 0) + 1;
   s.narration = `${who(seat)} plays ${san}: ${said}${checked && replies.length ? ", check" : ""}`;
+  if (checked && !replies.length) markMoment(s, "Checkmate! ♚", seat, 3);
+  else if (feat) markMoment(s, feat, seat, 2);
+  else if (checked) markMoment(s, "Check!", seat, 1);
 
   if (!replies.length) endRound(s, checked ? seat : null, checked ? `Checkmate (${san})` : `Stalemate: ${who(s.turn)} has no move and isn't in check`);
   else if (pos.dead()) endRound(s, null, "Neither side has enough left to give mate");
@@ -732,6 +738,7 @@ function view(s: ChessState, seat: number): BoardView {
       ...(clockName(s.rules) ? [`Clock: ${clockName(s.rules)}${playing && !s.ticking ? ", from White's first move" : ""}`] : []),
       ...(claim ? [`${claim}: either player can claim a draw`] : playing && left <= 20 ? [`A draw can be claimed in ${Math.ceil(left / 2)} more move${left <= 2 ? "" : "s"} each without a capture or a pawn move`] : []),
     ],
+    moment: s.moment ?? null,
     narration: s.narration ?? (playing ? (mine ? "You're White: you move first" : `${who(s.turn)} is White, and moves first`) : null),
     scores: s.wins.map((value, i) => ({ seats: [i], value })),
     result:

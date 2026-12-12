@@ -15,7 +15,7 @@
 import { PHYSICS_VERSION, simulate, type Body, type World } from "@journey-to-code/physics";
 import type { PlayStyle } from "@journey-to-code/rules";
 import { angleTo, restOf, type ShotMove, type SportBody, type SportGame, type SportGhost, type SportLook, type SportShot, type SportView } from "./sport.js";
-import { careless, clone, GameError, markReady, nextHandChoices, thinkFor, who, type BaseRules, type RoundResult, type RuleField } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, thinkFor, who, type BaseRules, type RoundResult, type RuleField, markMoment, type Momentous } from "./table.js";
 
 // ---- The board ----------------------------------------------------------------------------------
 // Lengths are tenths of a millimetre. The board runs up the screen: slid from the bottom (a large
@@ -90,7 +90,7 @@ export const shuffleboard21: ShuffleboardRules = { id: "to21", name: "To 21", ta
 export const shuffleboard11: ShuffleboardRules = { id: "to11", name: "Quick: to 11", target: 11, hangers: true };
 const PRESETS = [shuffleboard15, shuffleboard21, shuffleboard11];
 
-export interface ShuffleboardState {
+export interface ShuffleboardState extends Momentous {
   game: "shuffleboard";
   rules: ShuffleboardRules;
   seats: number;
@@ -297,6 +297,11 @@ function apply(state: ShuffleboardState, seat: number, move: ShuffleboardMove): 
   if (theirs) say.push(`${plural(theirs, `${COLOUR[1 - side]!.toLowerCase()} puck`)} ${theirs === 1 ? "is" : "are"} knocked off.`);
   if (own) say.push(`${plural(own, "of their own")} ${own === 1 ? "goes" : "go"} with it.`);
   s.narration = say.join(" ");
+  // Moments: a hanger, knocking two of theirs off, sliding off the end.
+  const stays = !off.includes(mine) && !short.includes(mine);
+  if (stays && mine.y < R && s.rules.hangers) markMoment(s, "A hanger! 😮", seat, 2);
+  else if (theirs >= 2) markMoment(s, `Knocked ${theirs} off!`, seat, 2);
+  else if (off.includes(mine)) markMoment(s, "Off the end!", seat, 1, "bad");
 
   if (s.thrown[0] + s.thrown[1] >= PUCKS * 2) {
     endRound(s, s.narration);
@@ -386,6 +391,7 @@ function view(s: ShuffleboardState, seat: number): SportView {
       badge: playing && s.turn === i ? (s.thrown[0] + s.thrown[1] === PUCKS * 2 - 1 ? "The hammer" : "Sliding") : undefined,
     })),
     info: [`To ${s.rules.target}`, "Far end 3 · then 2 · then 1", ...(playing && holder ? [holder] : [])],
+    moment: s.moment ?? null,
     narration: s.narration ?? (playing ? (mine ? `Put your ${COLOUR[side].toLowerCase()} puck on the line, aim and slide.` : null) : null),
     scores: [0, 1].map((t) => ({ seats: teamSeatsOf(s.seats, t), value: s.points[t]! })).filter((x) => x.seats.length),
     result: s.result,
