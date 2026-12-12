@@ -429,6 +429,20 @@ describe("Draw & Guess: the computer players draw", () => {
     let right = 0;
     for (let i = 0; i < 200; i++) if ((drawGuess.bot(s, 1, {}, () => (i % 100) / 100) as { word?: string }).word === s.prompt) right++;
     expect(right).toBeGreaterThan(100);
+    // Wrong, as a person is wrong: often something that looks like it, never the same guess twice.
+    const wrong = Array.from({ length: 200 }, (_, i) => (drawGuess.bot(s, 1, {}, () => 0.66 + (i % 30) / 100 - 0.01 * (i % 3)) as { word?: string }).word);
+    expect(new Set(wrong).size).toBeGreaterThan(1);
+    let t2 = s;
+    const said = new Set<string>();
+    for (let i = 0; i < 4 && t2.phase === "drawing"; i++) {
+      const m = drawGuess.bot(t2, 1, {}, () => 0.99) as { type: string; word?: string };
+      if (m.type !== "guess") break;
+      expect(said.has(m.word!)).toBe(false);
+      said.add(m.word!);
+      t2 = drawGuess.apply(t2, 1, m);
+    }
+    // Drawing takes as long as a hand would: longer for a long stroke.
+    expect(drawGuess.thinkingTime(s, 0)).toBeGreaterThan(0);
     const blank = drawGuess.apply(newDrawGuess(drawRelaxed, 2, 5), 0, { type: "choose", index: 0 });
     let wild = 0;
     for (let i = 0; i < 100; i++) if ((drawGuess.bot(blank, 1, {}, () => i / 100) as { word?: string }).word === blank.prompt) wild++;

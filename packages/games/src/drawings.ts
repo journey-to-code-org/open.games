@@ -2,7 +2,7 @@
 // each as the strokes a person might use (an outline, then the paint pot inside it). The computer
 // draws one stroke a turn, with a little wobble of its own each time, so no two come out the same.
 // Points run 0 to 1000 across and down, as a canvas's do.
-import { CANVAS_SIZES, type WordStroke } from "./word.js";
+import { CANVAS_SIZES, STROKE_POINTS, type WordStroke } from "./word.js";
 
 /** A stroke as a drawing is written: its points as pairs, a pen, a width; or a fill at one place. */
 interface Sketch {
@@ -53,7 +53,7 @@ const DRAWINGS: Record<string, Sketch[]> = {
   carrot: [ink(closed([380, 300], [620, 300], [500, 880]), BLACK, 1), paint(500, 420, ORANGE), ink(line([420, 420], [470, 430]), BLACK, 0), ink(line([540, 560], [580, 550]), BLACK, 0), ink(line([470, 680], [510, 690]), BLACK, 0), ink(line([460, 300], [400, 140]), GREEN, 2), ink(line([500, 300], [500, 120]), GREEN, 2), ink(line([540, 300], [610, 150]), GREEN, 2)],
   pizza: [ink(closed([500, 860], [200, 220], [800, 220]), BLACK, 1), ink(arc(500, 220, 300, 60, Math.PI, TAU), BROWN, 3), paint(500, 420, YELLOW), ink(ring(420, 360, 45), RED, 1), paint(420, 360, RED), ink(ring(580, 400, 45), RED, 1), paint(580, 400, RED), ink(ring(500, 560, 45), RED, 1), paint(500, 560, RED)],
   cake: [ink(closed([250, 500], [750, 500], [750, 800], [250, 800]), BLACK, 1), paint(500, 700, PINK), ink(line([250, 560], [330, 610], [420, 560], [500, 610], [580, 560], [670, 610], [750, 560]), WHITE, 2), ink(closed([480, 500], [520, 500], [520, 330], [480, 330]), BLACK, 0), paint(500, 420, SKY), ink(line([500, 320], [480, 280], [500, 230], [520, 280], [500, 320]), ORANGE, 1), paint(500, 285, YELLOW)],
-  cupcake: [ink(closed([310, 520], [690, 520], [620, 840], [380, 840]), BLACK, 1), paint(500, 700, SKY), ink(line([400, 540], [430, 820]), BLACK, 0), ink(line([500, 540], [500, 820]), BLACK, 0), ink(line([600, 540], [570, 820]), BLACK, 0), ink(line([290, 520], [300, 420], [380, 360], [440, 300], [500, 260], [560, 300], [620, 360], [700, 420], [710, 520]), BLACK, 1), paint(500, 420, PINK), ink(ring(500, 220, 40), RED, 1), paint(500, 220, RED)],
+  cupcake: [ink(closed([310, 520], [690, 520], [620, 840], [380, 840]), BLACK, 1), paint(500, 700, SKY), ink(line([400, 540], [430, 820]), BLACK, 0), ink(line([500, 540], [500, 820]), BLACK, 0), ink(line([600, 540], [570, 820]), BLACK, 0), ink(closed([290, 520], [300, 420], [380, 360], [440, 300], [500, 260], [560, 300], [620, 360], [700, 420], [710, 520]), BLACK, 1), paint(500, 420, PINK), ink(ring(500, 220, 40), RED, 1), paint(500, 220, RED)],
   lollipop: [ink(ring(500, 340, 220), BLACK, 1), paint(500, 340, PINK), ink(arc(500, 340, 140, 140, 0, 5.5), WHITE, 2), ink(arc(500, 340, 60, 60, 0, 5.5), WHITE, 2), ink(line([500, 560], [500, 900]), BROWN, 2)],
   cup: [ink(closed([280, 340], [640, 340], [610, 780], [310, 780]), BLACK, 1), paint(460, 560, RED), ink(arc(640, 520, 110, 110, -1.4, 1.4), BLACK, 2), ink(line([400, 290], [420, 230], [400, 170]), GREY, 1), ink(line([500, 290], [520, 230], [500, 170]), GREY, 1)],
   candle: [ink(closed([420, 420], [580, 420], [580, 860], [420, 860]), BLACK, 1), paint(500, 640, PINK), ink(line([500, 420], [500, 360]), BLACK, 1), ink(line([500, 360], [450, 280], [500, 160], [550, 280], [500, 360]), ORANGE, 1), paint(500, 290, YELLOW)],
@@ -101,7 +101,7 @@ const DRAWINGS: Record<string, Sketch[]> = {
   eye: [ink(line([150, 500], ...arc(500, 700, 420, 330, 1.25 * Math.PI, 1.75 * Math.PI, 18), [850, 500], ...arc(500, 300, 420, 330, 0.25 * Math.PI, 0.75 * Math.PI, 18), [150, 500]), BLACK, 1), paint(250, 500, WHITE), ink(ring(500, 500, 140), BLACK, 1), paint(500, 420, BLUE), ink(ring(500, 500, 60), BLACK, 1), paint(500, 500, BLACK)],
   donut: [ink(ring(500, 500, 300), BLACK, 1), ink(ring(500, 500, 100), BLACK, 1), ink(line(...arc(500, 500, 250, 250, 0, TAU, 20)), PINK, 3), paint(500, 290, PINK), ...[[400, 300, BLUE], [620, 330, YELLOW], [330, 560, GREEN], [650, 620, BLUE], [480, 700, YELLOW]].map(([x, y, c]) => ink(line([x!, y!], [x! + 30, y! + 25]), c!, 1))],
   egg: [ink(oval(500, 530, 240, 320), BLACK, 1), paint(500, 530, WHITE), ink(arc(430, 420, 60, 120, Math.PI * 1.05, Math.PI * 1.45), GREY, 1)],
-  igloo: [ink(line([150, 760], ...arc(500, 760, 350, 380, Math.PI, TAU, 30), [150, 760]), BLACK, 1), paint(400, 600, WHITE), ...[[180, 640, 820, 640], [230, 520, 770, 520], [320, 420, 680, 420]].map(([a, b, c, d]) => ink(line([a!, b!], [c!, d!]), SKY, 1)), ink(line([400, 760], ...arc(500, 760, 100, 130, Math.PI, TAU, 12), [600, 760]), BLACK, 1), paint(500, 720, NAVY)],
+  igloo: [ink(line([150, 760], ...arc(500, 760, 350, 380, Math.PI, TAU, 30), [150, 760]), BLACK, 1), paint(400, 600, WHITE), ...[[180, 640, 820, 640], [230, 520, 770, 520], [320, 420, 680, 420]].map(([a, b, c, d]) => ink(line([a!, b!], [c!, d!]), SKY, 1)), ink(closed(...arc(500, 760, 100, 130, Math.PI, TAU, 12)), BLACK, 1), paint(500, 720, NAVY)],
   volcano: [ink(closed([120, 860], [420, 380], [580, 380], [880, 860]), BLACK, 1), paint(500, 700, BROWN), ink(line([420, 380], [470, 460], [520, 390], [560, 450], [580, 380]), RED, 2), ink(line([450, 370], [400, 240], [480, 270], [500, 150], [540, 260], [620, 220], [560, 370]), RED, 1), paint(500, 300, ORANGE), ink(oval(420, 120, 60, 40), GREY, 1), ink(oval(560, 80, 80, 50), GREY, 1)],
   mountain: [ink(closed([80, 860], [380, 260], [560, 600], [680, 420], [920, 860]), BLACK, 1), paint(400, 750, GREY), ink(line([320, 380], [360, 420], [400, 380], [440, 400], [380, 260], [320, 380]), BLACK, 1), paint(380, 330, WHITE)],
   island: [ink(line(...arc(500, 760, 320, 110, Math.PI, TAU, 20), [180, 760]), BLACK, 1), paint(500, 720, YELLOW), ink(line([520, 670], [540, 500], [520, 320]), BROWN, 3), ...[[300, 330], [400, 220], [640, 220], [740, 340]].map(([x, y]) => ink(line([520, 320], [(520 + x!) / 2, y! - 60], [x!, y!]), GREEN, 3)), ink(line([80, 800], [200, 780], [320, 820], [440, 790], [560, 820], [680, 790], [800, 820], [920, 790]), BLUE, 2)],
@@ -123,25 +123,88 @@ export const strokesToDraw = (word: string) => DRAWINGS[word]?.length ?? 0;
 
 const clamp = (n: number) => Math.max(0, Math.min(1000, Math.round(n)));
 
+/** How far apart a hand's points are, along a line (in thousandths of the page). */
+const SPACING = 16;
+/** How fast a hand draws, in thousandths of the page a millisecond, give or take. */
+const SPEED = 0.75;
+
+/** A stroke's points, placed on the page (shifted and scaled for this drawing). */
+const placed = (sketch: Sketch, shift: { dx: number; dy: number; k: number }): [number, number][] =>
+  sketch.at.map(([x, y]) => [500 + (x - 500) * shift.k + shift.dx, 500 + (y - 500) * shift.k + shift.dy]);
+
+/** How long a line is, along its points. */
+const lengthOf = (pts: [number, number][]) => pts.slice(1).reduce((n, p, i) => n + Math.hypot(p[0] - pts[i]![0], p[1] - pts[i]![1]), 0);
+
 /**
- * The `n`th stroke of a computer player's drawing of `word`, with its own little wobble (`rand`):
- * the whole picture a touch off centre and a touch larger or smaller, and each point a hair out.
- * The same `shift` keeps the strokes of one drawing together.
+ * A line as a hand draws it: points every so often along it, drifting slowly to one side and back
+ * (a wave or two of a few thousandths, not a jitter on every point), a straight run bowing a little,
+ * and a shape that comes back to where it began going a touch past its start, so it's closed (the
+ * paint pot needs it closed) the way a quick hand closes it.
+ */
+function byHand(pts: [number, number][], rand: () => number): [number, number][] {
+  if (pts.length < 2) return pts;
+  const shut = Math.hypot(pts[0]![0] - pts.at(-1)![0], pts[0]![1] - pts.at(-1)![1]) < 2;
+  // Going past the start of a closed shape: the first stretch again, a bit of it.
+  const path = shut && pts.length > 2 ? [...pts, pts[1]!].slice(0) : pts;
+  const out: [number, number][] = [];
+  const total = lengthOf(path);
+  // A long line drifts more, and back and forth more often; a short one hardly at all (a rung, a ray).
+  const wave = Math.min(3 + rand() * 4, total * 0.016);
+  const waves = 0.5 + rand() * (total > 600 ? 1.5 : 0.5);
+  const phase = rand() * Math.PI * 2;
+  const bow = (rand() - 0.5) * Math.min(30, total * 0.04);
+  let gone = 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    const [ax, ay] = path[i]!;
+    const [bx, by] = path[i + 1]!;
+    const seg = Math.hypot(bx - ax, by - ay);
+    if (!seg) continue;
+    const nx = -(by - ay) / seg;
+    const ny = (bx - ax) / seg;
+    const steps = Math.max(1, Math.round(seg / SPACING));
+    // The last stretch past the start of a closed shape is cut short: a little over, not round again.
+    const isOver = shut && i === path.length - 2;
+    const upTo = isOver ? Math.max(1, Math.round(steps * 0.35)) : steps;
+    for (let s = i === 0 ? 0 : 1; s <= upTo; s++) {
+      const f = s / steps;
+      const along = (gone + seg * f) / total;
+      // Drift (slow waves along the whole line) and, on a two-point line, a bow in the middle. An
+      // open line's ends stay where they were meant to be (the drift fades out towards them), so a
+      // shape made of two strokes meeting (an umbrella's canopy and its edge) still meets.
+      const ends = shut ? 1 : Math.sin(Math.min(1, along) * Math.PI);
+      const off = wave * Math.sin(phase + along * Math.PI * 2 * waves) * ends + (pts.length === 2 ? bow * Math.sin(along * Math.PI) : 0);
+      out.push([ax + (bx - ax) * f + nx * off, ay + (by - ay) * f + ny * off]);
+    }
+    gone += seg;
+  }
+  return out;
+}
+
+/** How long a hand takes over this stroke of a drawing, in ms (none for a fill: that's a tap). */
+export function strokeMs(word: string, n: number, shift: { dx: number; dy: number; k: number }): number {
+  const sketch = DRAWINGS[word]?.[n];
+  if (!sketch || sketch.fill) return 0;
+  return Math.round(160 + lengthOf(placed(sketch, shift)) / SPEED);
+}
+
+/**
+ * The `n`th stroke of a computer player's drawing of `word`, as a hand draws it (`rand` for its
+ * wobble): the whole picture shifted and scaled by `shift`, the same for all its strokes.
  */
 export function drawingStroke(word: string, n: number, rand: () => number, shift: { dx: number; dy: number; k: number }): WordStroke | null {
   const sketch = DRAWINGS[word]?.[n];
   if (!sketch) return null;
-  const place = ([x, y]: [number, number]): [number, number] => [500 + (x - 500) * shift.k + shift.dx, 500 + (y - 500) * shift.k + shift.dy];
+  const at = placed(sketch, shift);
   if (sketch.fill) {
-    const [x, y] = place(sketch.at[0]!);
-    return { points: [clamp(x), clamp(y)], color: sketch.color, size: 0, fill: true };
+    const [x, y] = at[0]!;
+    // A tap a little this way or that inside the shape.
+    return { points: [clamp(x + (rand() - 0.5) * 16), clamp(y + (rand() - 0.5) * 16)], color: sketch.color, size: 0, fill: true };
   }
-  const points: number[] = [];
-  for (const p of sketch.at) {
-    const [x, y] = place(p);
-    points.push(clamp(x + (rand() - 0.5) * 8), clamp(y + (rand() - 0.5) * 8));
-  }
+  const points = byHand(at, rand).flatMap(([x, y]) => [clamp(x), clamp(y)]);
+  // Never more points than a stroke may have.
+  const kept = points.length > STROKE_POINTS * 2 ? points.slice(0, STROKE_POINTS * 2) : points;
   const size = Math.min(CANVAS_SIZES.length - 1, sketch.size ?? 1);
-  // As long as a person might take over it: a little for a dot, more for a long line.
-  return { points, color: sketch.color, size, ms: Math.min(2500, 250 + sketch.at.length * 35) };
+  // Quicker or slower than usual, by a little.
+  const ms = Math.max(1, Math.min(60_000, Math.round(strokeMs(word, n, shift) * (0.8 + rand() * 0.5))));
+  return { points: kept, color: sketch.color, size, ms };
 }

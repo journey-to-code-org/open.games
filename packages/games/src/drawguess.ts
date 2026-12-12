@@ -20,7 +20,54 @@ import type { PlayStyle } from "@journey-to-code/rules";
 import { clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, rankSeats, thinkFor, who, type BaseRules, type GameDeadline, type MoveTime, type RoundResult, type RuleField } from "./table.js";
 import { CANVAS_REACTIONS, CANVAS_STROKES, readStroke, type PlayedWord, type WordDrawing, type WordGame, type WordStroke, type WordView } from "./word.js";
 import { tidyWord } from "./words.js";
-import { canDraw, DRAWABLE, drawingStroke, strokesToDraw } from "./drawings.js";
+import { canDraw, DRAWABLE, drawingStroke, strokeMs, strokesToDraw } from "./drawings.js";
+
+/**
+ * Things that look alike, or come to mind together: a computer player's wrong guess is often one
+ * of these (an apple taken for a cherry, a kite for a diamond), as a person's is.
+ */
+const LOOK_ALIKE: readonly string[][] = [
+  ["apple", "cherry", "pear", "tomato", "ball", "orange", "pumpkin", "peach"],
+  ["banana", "moon", "boat", "smile", "carrot"],
+  ["pizza", "cake", "cupcake", "donut", "cookie", "pie", "sandwich", "taco"],
+  ["lollipop", "candy", "balloon", "flower", "sun"],
+  ["cup", "bucket", "bowl", "glass", "mug"],
+  ["candle", "rocket", "pencil", "crayon", "lighthouse"],
+  ["house", "barn", "church", "castle", "tent", "igloo", "door", "window"],
+  ["ladder", "fence", "bridge", "railway"],
+  ["umbrella", "mushroom", "hat", "tent"],
+  ["clock", "watch", "wheel", "compass", "plate"],
+  ["glasses", "eye", "binoculars", "goggles"],
+  ["crown", "trophy", "king", "queen", "medal"],
+  ["key", "lock", "arrow", "hammer"],
+  ["envelope", "letter", "book", "map", "flag"],
+  ["kite", "diamond", "flag", "sail"],
+  ["sun", "star", "moon", "flower", "lightning"],
+  ["cloud", "rain", "snowflake", "tornado", "smoke"],
+  ["rainbow", "bridge", "arch", "fireworks"],
+  ["snowman", "ghost", "snowball", "igloo"],
+  ["tree", "cactus", "flower", "leaf", "broccoli", "mushroom"],
+  ["fish", "shark", "whale", "dolphin", "bird", "submarine"],
+  ["snail", "turtle", "worm", "shell"],
+  ["butterfly", "bee", "bird", "ladybug", "spider"],
+  ["snake", "worm", "river", "rope"],
+  ["heart", "diamond", "balloon", "strawberry"],
+  ["sailboat", "boat", "ship", "submarine", "anchor"],
+  ["car", "truck", "bus", "train", "tractor"],
+  ["bell", "trophy", "cup", "lamp"],
+  ["bone", "dog", "skeleton"],
+  ["egg", "ball", "balloon", "potato"],
+  ["volcano", "mountain", "island", "pyramid", "campfire"],
+  ["bed", "sofa", "chair", "table"],
+];
+/** Something like `word`, for a computer player's near guess, or null if nothing comes to mind. */
+function lookAlike(word: string, rand: () => number, not: readonly string[]): string | null {
+  const like = [...new Set(LOOK_ALIKE.filter((g) => g.includes(word)).flat())].filter((w) => w !== word && !not.includes(w) && DRAW_PROMPTS.includes(w));
+  return like.length ? like[Math.floor(rand() * like.length)]! : null;
+}
+
+/** Where a computer player puts its drawing on the page this time: a little off centre, a touch bigger or smaller. */
+const shiftOf = (s: Pick<DrawGuessState, "hand">) => ({ dx: ((s.hand * 37) % 61) - 30, dy: ((s.hand * 53) % 61) - 30, k: 0.88 + ((s.hand * 13) % 17) / 100 });
 
 /** Things to draw: one word each, things anyone can have a go at drawing and anyone might guess. */
 export const DRAW_PROMPTS: readonly string[] = (
@@ -427,7 +474,7 @@ function bot(s: DrawGuessState, seat: number, _style: PlayStyle, rand: () => num
     if (!canDraw(s.prompt)) return { type: "done" };
     // The next stroke of its drawing, the picture placed the same for all of them: a little off
     // centre and a touch bigger or smaller, by the drawing's number. Done drawing, it waits for guesses.
-    const stroke = drawingStroke(s.prompt, s.strokes.length, rand, { dx: ((s.hand * 37) % 61) - 30, dy: ((s.hand * 53) % 61) - 30, k: 0.88 + ((s.hand * 13) % 17) / 100 });
+    const stroke = drawingStroke(s.prompt, s.strokes.length, rand, shiftOf(s));
     return stroke ? { type: "stroke", stroke } : null;
   }
   if (s.phase !== "drawing" || finishedGuessing(s, seat)) return null;
@@ -438,7 +485,13 @@ function bot(s: DrawGuessState, seat: number, _style: PlayStyle, rand: () => num
   const whole = strokesToDraw(s.prompt) || 12;
   const seen = Math.min(1, s.strokes.length / whole);
   if (s.strokes.length >= 2 && rand() < 0.15 + seen * 0.5) return { type: "guess", word: s.prompt };
-  return { type: "guess", word: pickRandom([...DRAW_PROMPTS].filter((w) => w !== s.prompt), rand) };
+  // Wrong, the way a person is wrong: often something that looks like it (more so the more there
+  // is to see), now and then nearly the word itself ("apples"), never the same guess twice.
+  const mine = [...s.guesses, ...(s.close ?? [])].filter((g) => g.by === seat).map((g) => g.word);
+  const roll = rand();
+  if (s.strokes.length >= 2 && roll < 0.08 && !s.prompt.endsWith("s") && !mine.includes(`${s.prompt}s`) && s.prompt.length + 1 <= LONGEST_GUESS) return { type: "guess", word: `${s.prompt}s` };
+  const near = s.strokes.length >= 2 && roll < 0.25 + seen * 0.45 ? lookAlike(s.prompt, rand, mine) : null;
+  return { type: "guess", word: near ?? pickRandom([...DRAW_PROMPTS].filter((w) => w !== s.prompt && !mine.includes(w)), rand) };
 }
 
 function deadline(s: DrawGuessState): GameDeadline<DrawGuessMove> | null {
@@ -491,10 +544,22 @@ export const drawGuess: WordGame<DrawGuessRules, DrawGuessState, DrawGuessMove> 
   apply,
   view,
   bot,
-  // Drawing, a stroke at about the pace a person draws; guessing, a while looking at it first.
   // Its drawing finished, the computer artist waits for the guesses (the clock, or everyone guessing or giving up, ends it).
   botWaits: (s, seat) => s.phase === "drawing" && seat === s.artist && canDraw(s.prompt) && s.strokes.length >= strokesToDraw(s.prompt),
-  thinkingTime: (s, seat) => (seat === s.artist ? (s.phase === "drawing" ? thinkFor(1.4, 0.8) : thinkFor(2, 1)) : thinkFor(7, 1.4)),
+  // Drawing: as long as a hand takes over the next stroke, and a moment's look before it (longer
+  // now and then, a little different each time). Guessing: a good look first, quicker the more
+  // there is to see.
+  thinkingTime: (s, seat) => {
+    if (seat === s.artist) {
+      if (s.phase !== "drawing" || !canDraw(s.prompt)) return thinkFor(2, 1);
+      const n = s.strokes.length;
+      const pause = 350 + ((n * 137 + s.hand * 71) % 9) * 110;
+      return strokeMs(s.prompt, n, shiftOf(s)) + pause;
+    }
+    if (s.phase !== "drawing") return thinkFor(2, 1);
+    const seen = Math.min(1, s.strokes.length / (strokesToDraw(s.prompt) || 12));
+    return Math.round(4500 - seen * 2200);
+  },
   deadline,
   summary(s) {
     const over = s.phase === "finished";
