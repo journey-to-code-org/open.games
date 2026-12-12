@@ -15,7 +15,7 @@ import { settleMatch, withOffers } from "./offers.js";
 import { cellAt, colOf, lineThrough, type BoardGame, type BoardGrid, type BoardPiece, type BoardView } from "./board.js";
 import { drink, newTally, type Tally } from "./drinks.js";
 import { drinkingField } from "./kit.js";
-import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules, type GameDeadline } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules, type GameDeadline, markMoment, type Momentous } from "./table.js";
 
 export interface DropFourRules extends BaseRules {
   /** Columns across the rack. */
@@ -49,7 +49,7 @@ export const SHOT_CLOCK_MS = 3000;
 /** A place in the rack: the seat whose disc is there, or null. */
 type Mark = number | null;
 
-export interface DropFourState {
+export interface DropFourState extends Momentous {
   game: "dropfour";
   rules: DropFourRules;
   seats: number;
@@ -160,6 +160,7 @@ function endRound(s: DropFourState, winner: number | null) {
   } else {
     s.wins[winner]! += 1;
     s.narration = `${who(winner)} wins${many ? ` game ${s.round}` : ""}!`;
+    markMoment(s, "Four in a row!", winner, 2);
   }
   s.phase = matchOver(s) ? "finished" : "scored";
 }
@@ -309,6 +310,7 @@ function view(s: DropFourState, seat: number): BoardView {
       ...(rules.popOut && s.phase === "playing" ? ["Pop Out: tap one of your discs in the bottom row twice to pop it"] : []),
       ...(rules.drinking && s.phase === "playing" ? [CLOCK_LINE] : []),
     ],
+    moment: s.moment ?? null,
     narration: s.narration ?? (mine ? "You're red: you go first" : null),
     scores: s.wins.map((value, i) => ({ seats: [i], value })),
     result:

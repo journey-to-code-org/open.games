@@ -15,7 +15,7 @@
 import { PHYSICS_VERSION, simulate, type Body, type World } from "@journey-to-code/physics";
 import type { PlayStyle } from "@journey-to-code/rules";
 import { angleTo, restOf, type ShotMove, type SportBody, type SportGhost, type SportGame, type SportLook, type SportShot, type SportView } from "./sport.js";
-import { careless, clone, GameError, markReady, nextHandChoices, thinkFor, who, type BaseRules, type RoundResult, type RuleField } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, thinkFor, who, type BaseRules, type RoundResult, type RuleField, markMoment, type Momentous } from "./table.js";
 
 // ---- The board ----------------------------------------------------------------------------------
 // Lengths are tenths of a millimetre. The board is a circle in the middle of a square.
@@ -97,7 +97,7 @@ export const crokinole50: CrokinoleRules = { id: "to50", name: "Quick: to 50", t
 export const crokinole150: CrokinoleRules = { id: "to150", name: "Long: twelve discs, to 150", target: 150, discs: 12 };
 const PRESETS = [crokinole100, crokinole50, crokinole150];
 
-export interface CrokinoleState {
+export interface CrokinoleState extends Momentous {
   game: "crokinole";
   rules: CrokinoleRules;
   seats: number;
@@ -336,6 +336,14 @@ function apply(state: CrokinoleState, seat: number, move: CrokinoleMove): Crokin
     if (own) say.push(`${plural(own, "of their own")} ${own === 1 ? "goes" : "go"} in the ditch.`);
   }
   s.narration = say.join(" ");
+  // Moments: a 20 of your own, theirs into the ditch (two at once the more so), a foul.
+  const twenty = good && dropped.some((b) => b.pocketed !== undefined && sideOfDisc(b.id) === side);
+  const ditchedTheirs = good ? ditched.filter((b) => b.out !== "foul" && sideOfDisc(b.id) !== side).length : 0;
+  if (twenty && ditchedTheirs) markMoment(s, "A 20, and theirs in the ditch!", seat, 3);
+  else if (twenty) markMoment(s, "Twenty! 🎯", seat, 2);
+  else if (ditchedTheirs >= 2) markMoment(s, `${ditchedTheirs} in the ditch!`, seat, 2);
+  else if (ditchedTheirs === 1) markMoment(s, "Into the ditch!", seat, 1);
+  else if (!good) markMoment(s, "Foul: it comes off", seat, 1, "bad");
 
   if (s.thrown[0] + s.thrown[1] >= s.rules.discs * 2) {
     endRound(s, s.narration);
@@ -431,6 +439,7 @@ function view(s: CrokinoleState, seat: number): SportView {
       badge: playing && s.turn === i ? "Flicking" : undefined,
     })),
     info: [`To ${s.rules.target}`, ...(playing ? [`On the board: Black ${a} · Gold ${b}`] : [])],
+    moment: s.moment ?? null,
     narration: s.narration ?? (mine ? (theyHave ? "You have to hit one of theirs." : "Nothing of theirs to hit: finish inside the 15 line.") : null),
     scores: [0, 1].map((t) => ({ seats: teamSeatsOf(s.seats, t), value: s.points[t]! })).filter((x) => x.seats.length),
     result: s.result,

@@ -19,7 +19,7 @@
 import { PHYSICS_VERSION, simulate, type Body, type Point, type Region, type Shape, type Wall, type World } from "@journey-to-code/physics";
 import type { PlayStyle } from "@journey-to-code/rules";
 import { angleTo, restOf, type ShotMove, type SportBlock, type SportBody, type SportCard, type SportGame, type SportLook, type SportShot, type SportTone, type SportView } from "./sport.js";
-import { careless, clone, GameError, nextRandom, rankSeats, thinkFor, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, nextRandom, rankSeats, thinkFor, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface BowlingRules extends BaseRules {
   /** Frames in a game: ten, or five for a quick one. */
@@ -171,7 +171,7 @@ const LOOK = (rules: Pick<BowlingRules, "bumpers" | "lane">, lane = laneOf(rules
 
 // ---- State --------------------------------------------------------------------------------------
 
-export interface BowlingState {
+export interface BowlingState extends Momentous {
   game: "bowling";
   rules: BowlingRules;
   seats: number;
@@ -370,6 +370,18 @@ function apply(state: BowlingState, seat: number, move: BowlingMove): BowlingSta
   const strike = clean && s.cur.length === 1;
   const spare = clean && s.cur.length === 2 && s.cur[0]! < 10;
   const split = s.cur.length === 1 && !clean && isSplit(s.standing);
+  // Moments: strikes (more for one after another), a split picked up, a gutter ball.
+  if (strike) {
+    let run = 0;
+    for (let i = s.rolls[seat]!.length - 1; i >= 0 && s.rolls[seat]![i] === 10; i--) run++;
+    if (run >= 12) markMoment(s, "A perfect game! 300!", seat, 3);
+    else if (run >= 4) markMoment(s, `${run} strikes in a row!`, seat, 3);
+    else if (run === 3) markMoment(s, "Turkey! 🦃", seat, 3);
+    else if (run === 2) markMoment(s, "Double!", seat, 2);
+    else markMoment(s, "Strike!", seat, 2);
+  } else if (spare && isSplit(state.standing)) markMoment(s, state.standing.includes(7) && state.standing.includes(10) && state.standing.length === 2 ? "The 7-10, picked up!" : "Split picked up!", seat, 3);
+  else if (spare) markMoment(s, "Spare!", seat, 1);
+  else if (knocked === 0 && gutter && gutter.startsWith("gutter")) markMoment(s, "Gutter ball", seat, 1, "bad");
   s.narration = strike
     ? `${who(seat)} bowls a strike!`
     : spare
@@ -466,6 +478,7 @@ function view(s: BowlingState, seat: number): SportView {
       badge: playing && s.turn === i ? "Up" : undefined,
     })),
     info: playing ? [`Frame ${s.frame + 1} of ${s.rules.frames}`, `${s.standing.length} pin${s.standing.length === 1 ? "" : "s"} standing`] : [],
+    moment: s.moment ?? null,
     narration: s.narration ?? (playing ? "Pick your spot on the foul line, then throw. Aim for the pocket, just off the head pin." : null),
     scores: Array.from({ length: s.seats }, (_, i) => ({ seats: [i], value: scoreOf(s, i) })),
     result: null,

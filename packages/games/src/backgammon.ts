@@ -27,7 +27,7 @@
 import { mulberry32, type PlayStyle } from "@journey-to-code/rules";
 import { withOffers } from "./offers.js";
 import type { BoardCube, BoardGame, BoardGrid, BoardPiece, BoardView } from "./board.js";
-import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, who, type BaseRules, type Choice, type RoundResult } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, who, type BaseRules, type Choice, type RoundResult, markMoment, type Momentous } from "./table.js";
 
 export interface BackgammonRules extends BaseRules {
   /** A match to this many points; 0 is a single game. */
@@ -89,7 +89,7 @@ export interface BackgammonResult {
   points: number;
 }
 
-export interface BackgammonState {
+export interface BackgammonState extends Momentous {
   game: "backgammon";
   rules: BackgammonRules;
   seats: number;
@@ -513,6 +513,7 @@ function endGame(s: BackgammonState, winner: number, dropped: boolean, resigned 
   s.used = s.dice.map(() => true);
   // (The table turns "{0} wins" into "You win" for the player it's about: one plain verb after each name.)
   const what = resigned ? `${who(loser)} resigns: ${who(winner)} wins${kind === "single" ? "" : ` a ${kind}`}` : dropped ? `${who(loser)} passes on the double: ${who(winner)} wins` : `${who(winner)} wins${kind === "single" ? "" : ` a ${kind}`} with the last checker off`;
+  if (!resigned && !dropped && kind !== "single") markMoment(s, kind === "backgammon" ? "A backgammon! ×3" : "A gammon! ×2", winner, 3);
   s.narration = `${what}${s.rules.cube || kind !== "single" ? ` (${points} point${points === 1 ? "" : "s"}${jacoby ? ": the cube was never turned" : ""})` : ""}`;
   s.phase = s.rules.match > 0 && s.score[winner]! < s.rules.match ? "scored" : "finished";
 }
@@ -676,6 +677,10 @@ function apply(state: BackgammonState, seat: number, move: BackgammonMove): Back
   s.used[option.die] = true;
   s.steps.push({ seat, from: fromPlace, to: toPlace, die: option.die, hit });
   s.narration = `${who(seat)} plays ${notation(s.steps)}`;
+  if (hit) {
+    const hits = s.steps.filter((x) => x.hit).length;
+    markMoment(s, hits >= 2 ? "Double hit! 💥" : "Hit! Off to the bar", seat, hits >= 2 ? 3 : 2);
+  }
   if (s.home[seat]!.length === 15) endGame(s, seat, false);
   else if (!s.rules.confirm && !backgammonSteps(s).length) finishTurn(s);
   return s;
@@ -806,6 +811,7 @@ function view(s: BackgammonState, seat: number): BoardView {
       };
     }),
     info,
+    moment: s.moment ?? null,
     narration: s.narration ?? (s.phase === "opening" ? "Each roll a die: the higher goes first, with those two dice" : null),
     scores: s.score.map((value, o) => ({ seats: [o], value })),
     result: playing ? null : resultOf(s),

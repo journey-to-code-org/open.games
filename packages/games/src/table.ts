@@ -182,6 +182,42 @@ export type RuleField<R> =
  * table keeps the time (the server for a family table, the browser in practice) and makes `move`
  * as `seat` if nothing else happens first.
  */
+/**
+ * A moment worth making something of: a strike, a hole in one, a Yacht, checkmate. An engine marks
+ * one on its state as it happens (`markMoment`), and its view hands on the latest; a table puts up
+ * a banner, confetti for the big ones, and its computer players have something to say. `id` goes up
+ * one each time, so a table can tell a new one from the one it has seen.
+ */
+export interface Moment {
+  id: number;
+  /** In a few words, as a banner says it: "Strike!", "Hole in one!". */
+  text: string;
+  /** Whose moment it is, or null for the table's (a tie, a reshuffle). */
+  seat: number | null;
+  /** 1 a nice one, 2 a big one, 3 one to remember (a perfect game, a hole in one). */
+  size: 1 | 2 | 3;
+  /** Good for the one whose moment it is, or bad (a gutter ball, down a snake). */
+  mood: "good" | "bad";
+}
+
+/** What a state keeps of its moments: the latest, and how many there have been. */
+export interface Momentous {
+  moment?: Moment | null;
+  moments?: number;
+}
+
+/** A moment as the fields to spread into a state built afresh (one not cloned and changed). */
+export function momentAfter(was: Momentous, text: string, seat: number | null, size: Moment["size"] = 1, mood: Moment["mood"] = "good"): Momentous {
+  const id = (was.moments ?? 0) + 1;
+  return { moments: id, moment: { id, text, seat, size, mood } };
+}
+
+/** Mark a moment on a state as it happens. */
+export function markMoment(s: Momentous, text: string, seat: number | null, size: Moment["size"] = 1, mood: Moment["mood"] = "good") {
+  s.moments = (s.moments ?? 0) + 1;
+  s.moment = { id: s.moments, text, seat, size, mood };
+}
+
 export interface GameDeadline<M = Record<string, unknown>> {
   /** How long the seat has, in ms, counted from the last move anyone made (or the deal). */
   after: number;

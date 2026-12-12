@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { pip } from "../src/cards.js";
 import { applyAction, newGame, type GameState, type HandRecord } from "../src/game.js";
 import { classic } from "../src/presets.js";
-import { PERSONAS, greet, pickPersonas, reactToMove, replyTo, thinkingTime } from "../src/talk.js";
+import { PERSONAS, greet, pickPersonas, reactToMoment, reactToMove, replyTo, thinkingTime } from "../src/talk.js";
 import { thinkBid, thinkCard } from "../src/smart.js";
 import type { Bid, Seat } from "../src/types.js";
 
@@ -149,5 +149,31 @@ describe("play styles", () => {
       s = applyAction(s, { type: "play", seat: s.turn, card }); // throws if it weren't legal
     }
     expect(s.played.length).toBe(20);
+  });
+});
+
+describe("bots talking at any game", () => {
+  const cast = { bots: [1, 2, 3, 4, 5].map((seat, i) => ({ seat, name: Object.keys(PERSONAS)[i]! })) };
+  const always = () => 0;
+
+  it("every voice has something to say at any game", () => {
+    for (const p of Object.values(PERSONAS)) for (const event of ["niceOne", "myMoment", "myOuch", "theirOuch"] as const) expect(p.lines[event]?.length, `${p.name}: ${event}`).toBeGreaterThan(0);
+  });
+
+  it("crows over its own moment, and another cheers it; groans at its own bad one", () => {
+    const good = reactToMoment({ seat: 2, size: 3, mood: "good" }, cast, always);
+    expect(good.map((r) => r.seat)[0]).toBe(2);
+    expect(good).toHaveLength(2);
+    expect(PERSONAS[cast.bots[1]!.name]!.lines.myMoment).toContain(good[0]!.text);
+    const bad = reactToMoment({ seat: 2, size: 1, mood: "bad" }, cast, always);
+    expect(PERSONAS[cast.bots[1]!.name]!.lines.myOuch).toContain(bad[0]!.text);
+    // A person's moment: only the others speak, one of them.
+    expect(reactToMoment({ seat: 0, size: 3, mood: "good" }, cast, always)).toHaveLength(1);
+    // A small one mostly passes without a word.
+    let said = 0;
+    let n = 7;
+    const rand = () => ((n = (n * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 400; i++) said += reactToMoment({ seat: 0, size: 1, mood: "good" }, cast, rand).length;
+    expect(said).toBeLessThan(200);
   });
 });

@@ -12,7 +12,7 @@
 import { PHYSICS_VERSION, simulate, type Body, type World } from "@journey-to-code/physics";
 import type { PlayStyle } from "@journey-to-code/rules";
 import { angleTo, restOf, type ShotMove, type SportBody, type SportGame, type SportLook, type SportShot, type SportView } from "./sport.js";
-import { careless, clone, GameError, thinkFor, who, type BaseRules, type RuleField } from "./table.js";
+import { careless, clone, GameError, thinkFor, who, type BaseRules, type RuleField, markMoment, type Momentous } from "./table.js";
 
 // ---- The table ----------------------------------------------------------------------------------
 // Lengths are tenths of a millimetre. The table runs up the screen: seat 0 sits at the bottom and
@@ -81,7 +81,7 @@ export const flickFootball14: FlickFootballRules = { id: "to14", name: "Quick: t
 export const flickFootball35: FlickFootballRules = { id: "to35", name: "Long: to 35", target: 35 };
 const PRESETS = [flickFootball21, flickFootball14, flickFootball35];
 
-export interface FlickFootballState {
+export interface FlickFootballState extends Momentous {
   game: "flickfootball";
   rules: FlickFootballRules;
   seats: 2;
@@ -208,6 +208,8 @@ function apply(state: FlickFootballState, seat: number, move: FlickFootballMove)
     const good = at.out !== undefined && over && Math.abs(at.x - MID) < POST_OUT;
     const worth = s.worth as 1 | 3;
     if (good) s.points[side] += worth;
+    if (good) markMoment(s, worth === 3 ? "Field goal! 🏈" : "It's good!", seat, worth === 3 ? 2 : 1);
+    else markMoment(s, at.out === undefined ? "Short!" : "Wide!", seat, 1, "bad");
     const said = good ? `${me}'s kick is good: ${worth === 1 ? "the extra point" : "3"}.` : `${me}'s kick ${at.out === undefined ? "falls short" : "is wide"}.`;
     // After the extra point the side scored on kicks off; after a kick for strikes, the side that struck out does. Either way: the other player.
     kickoff(s, them);
@@ -222,6 +224,7 @@ function apply(state: FlickFootballState, seat: number, move: FlickFootballMove)
     if (s.strikes[side] >= STRIKES) {
       s.strikes[side] = 0;
       const said = `${me} flicks it off the table: strike three.`;
+      markMoment(s, "Strike three!", seat, 1, "bad");
       kick(s, them, 3);
       if (finishIfDone(s, said)) return s;
       s.narration = `${said} ${who(them)} kicks at the posts for 3.`;
@@ -236,6 +239,7 @@ function apply(state: FlickFootballState, seat: number, move: FlickFootballMove)
   if (flickFootballTouchdown(at.y, side)) {
     s.points[side] += 6;
     const said = `Touchdown, ${me}! It hangs over the edge.`;
+    markMoment(s, "Touchdown! 🏈", seat, 3);
     // The extra point is always tried, even at the target: the game ends after it.
     kick(s, side, 1);
     s.narration = `${said} A kick at the posts for 1 more.`;
@@ -314,6 +318,7 @@ function view(s: FlickFootballState, seat: number): SportView {
       badge: playing && s.turn === i ? (s.mode === "kick" ? "Kicking" : s.mode === "kickoff" ? "Kicking off" : "Flicking") : undefined,
     })),
     info: [`To ${s.rules.target}`, "Touchdown 6 · kick 1 · three strikes: a kick for 3", ...(playing ? [`${plural(Math.max(0, MOST_FLICKS - s.flicks), "flick")} left`] : [])],
+    moment: s.moment ?? null,
     narration: s.narration ?? (mine ? todo : null),
     scores: [0, 1].map((t) => ({ seats: [t], value: s.points[t]! })),
     result: null,

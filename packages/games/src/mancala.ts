@@ -16,7 +16,7 @@
 import type { PlayStyle } from "@journey-to-code/rules";
 import { settleMatch, withOffers } from "./offers.js";
 import type { BoardGame, BoardGrid, BoardPiece, BoardView } from "./board.js";
-import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, nextRandom, pickRandom, thinkFor, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface MancalaRules extends BaseRules {
   /** Seeds in each pit at the start. */
@@ -40,7 +40,7 @@ const SEEDS = [3, 4, 5, 6];
 export const MANCALA_PITS = 6;
 const PITS = MANCALA_PITS;
 
-export interface MancalaState {
+export interface MancalaState extends Momentous {
   game: "mancala";
   rules: MancalaRules;
   seats: number;
@@ -186,6 +186,9 @@ function apply(state: MancalaState, seat: number, move: MancalaMove): MancalaSta
   let line = `${who(seat)} sows ${sown} from pit ${at.pit + 1}`;
   if (took) line += ` and captures ${took}`;
   else if (again) line += " and ends in the store";
+  if (took >= 8) markMoment(s, `Captures ${took}!`, seat, 3);
+  else if (took >= 4) markMoment(s, `Captures ${took}!`, seat, 2);
+  else if (took) markMoment(s, `Captures ${took}`, seat, 1);
 
   if (!done) {
     if (again) line += `. ${who(seat)} goes again`;
@@ -355,6 +358,7 @@ function view(s: MancalaState, seat: number): BoardView {
       badge: s.phase !== "playing" ? undefined : s.last === null && i === s.first ? "Goes first" : s.last?.end === "store" && s.last.seat === i && s.turn === i ? "Goes again" : undefined,
     })),
     info: ["Most seeds in your store wins", ...(many ? [`Game ${s.round} of ${s.rules.games}`] : []), ...(s.rules.captures ? [] : ["No captures"])],
+    moment: s.moment ?? null,
     narration: s.narration ?? (mine ? "You go first: tap one of your pits to sow it" : null),
     // One game is scored in seeds; a match in games won, with the seeds under each name.
     scores: (many ? s.wins : s.stores).map((value, i) => ({ seats: [i], value })),

@@ -10,8 +10,10 @@ const rulesOf = (rules: Partial<BackgammonRules> = {}) => backgammon.normalize({
 const fresh = (rules: Partial<BackgammonRules> = {}, seed = 1) => newBackgammon(rulesOf(rules), 2, seed);
 const apply = (s: BackgammonState, seat: number, move: BackgammonMove) => backgammon.apply(s, seat, move);
 /** A state without the wrapper's offers bookkeeping, to compare with one made by `newBackgammon`. */
+// A state as the position stands, without what's been offered or celebrated (a hit taken back
+// was still a moment: the table has made something of it already).
 const bare = (s: BackgammonState): BackgammonState => {
-  const { offers: _, ...rest } = s as BackgammonState & { offers?: unknown };
+  const { offers: _, moment: _m, moments: _n, ...rest } = s as BackgammonState & { offers?: unknown };
   return rest as BackgammonState;
 };
 

@@ -24,7 +24,7 @@
 // along one after another, each holding a stack of them (backgammon's points, bar and trays). The
 // cells are still cells, so tapping and picking up work exactly as they do anywhere else. A
 // doubling `cube` is one more thing that can be on the table.
-import type { BaseRules, BoardGameId, Choices, GameOver, RoundResult, Scores, ScoreSheet, TableGame } from "./table.js";
+import type { BaseRules, BoardGameId, Choices, GameOver, Moment, RoundResult, Scores, ScoreSheet, TableGame } from "./table.js";
 
 /** The colours a piece or a cell mark can take; the table decides what each looks like. */
 export type BoardTone = "light" | "dark" | "red" | "blue" | "gold" | "green";
@@ -379,6 +379,8 @@ export interface BoardView {
   info: string[];
   /** What just happened, in words. */
   narration: string | null;
+  /** The latest moment worth making something of (a strike, a Yacht, checkmate): see `Moment`. */
+  moment?: Moment | null;
   scores: Scores;
   /** After a round of a longer match, until everyone moves on. */
   result: RoundResult | null;

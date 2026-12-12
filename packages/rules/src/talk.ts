@@ -44,7 +44,12 @@ export type TalkEvent =
   | "replyLuck"
   | "replyThanks"
   | "replyHeart"
-  | "replyOops";
+  | "replyOops"
+  // Any game's moments (someone's good or bad one: see reactToMoment).
+  | "niceOne"
+  | "myMoment"
+  | "myOuch"
+  | "theirOuch";
 
 type Lines = Partial<Record<TalkEvent, string[]>>;
 type Rand = () => number;
@@ -209,6 +214,53 @@ const persona = (
   return { name, blurb, voice, chatty, pace, style, lines };
 };
 
+/** Each voice's lines for a moment at any game, not only Spades: merged into its lines below. (Hello and the end of a kit game are in the games' own talk.) */
+const ANY_GAME: Record<Voice, Lines> = {
+  warm: {
+    niceOne: ["Ooh, nice one! 👏", "Look at you! 😊", "Well done! 👏", "Beautiful! ❤️"],
+    myMoment: ["Oh! I did it! 😊", "Would you look at that 🥰", "Yay! 🎉"],
+    myOuch: ["Oh dear 😅", "Oops! 🙈", "Oh well, next time 😊"],
+    theirOuch: ["Aw, bad luck 😕", "Oh no! You'll get it back ❤️", "So close 😅"],
+  },
+  dry: {
+    niceOne: ["Not bad. 👍", "Huh. Okay. 👍", "Lucky. 🙄"],
+    myMoment: ["Yep. 😎", "As planned.", "😎"],
+    myOuch: ["Figures. 🙄", "Ugh.", "Of course. 😤"],
+    theirOuch: ["Heh. 😏", "Tough break.", "Oof. 😏"],
+  },
+  goofy: {
+    niceOne: ["WHAT 🤯", "Do that again!! 🔥🔥", "Okay show-off 😂"],
+    myMoment: ["Did everybody see that?! 🥳", "I'm a genius 🤓", "Put it on the fridge! 😎"],
+    myOuch: ["I meant to do that 🤡", "Nobody saw that 🙈", "Ow 😭😂"],
+    theirOuch: ["Oopsie 🤭", "Hahaha sorry 😂", "That's going in the highlight reel 🤣"],
+  },
+  sharp: {
+    niceOne: ["Good. 👏", "Respect. 👏", "Hm, well played."],
+    myMoment: ["Mine 😏", "💪", "Exactly 😈"],
+    myOuch: ["Argh. 😤", "Hmph.", "That won't happen again. 😣"],
+    theirOuch: ["😈", "I'll take it. 😏", "Shame. 😏"],
+  },
+  quiet: {
+    niceOne: ["👏", "🙂"],
+    myMoment: ["🙂", "😌"],
+    myOuch: ["😑", "Hm."],
+    theirOuch: ["🙂"],
+  },
+  nervous: {
+    niceOne: ["Wow!! How?! 🤩", "Teach me that 🤩", "You're so good 😳"],
+    myMoment: ["Wait, that worked?! 😲", "I did it?! 🥹", "Was that me?? 😳"],
+    myOuch: ["Sorry! Sorry! 😬", "I panicked 😰", "Oh no 🙈"],
+    theirOuch: ["Oh! Are you okay? 😬", "That happens to me all the time 😅"],
+  },
+  dramatic: {
+    niceOne: ["MAGNIFICENT 😭👏", "I'm not crying, you're crying 😭", "Poetry. Pure poetry ✨"],
+    myMoment: ["Behold! ✨", "They'll write songs about this 🎭", "I am UNSTOPPABLE 💅"],
+    myOuch: ["Betrayed by fate 😩", "Why. Why me 😭", "The tragedy 🎭"],
+    theirOuch: ["The drama! 😱", "Oh, the humanity 🎭", "Gasp 😱"],
+  },
+};
+for (const voice of Object.keys(ANY_GAME) as Voice[]) Object.assign(VOICES[voice], ANY_GAME[voice]);
+
 /** Everyone who can take a seat. Some are sharp, some are careless; all are good company. */
 export const PERSONAS: Record<string, Persona> = Object.fromEntries(
   [
@@ -355,6 +407,59 @@ export function greet(cast: TableCast, rand: Rand = Math.random): Remark[] {
     .filter((r): r is Remark => r !== null)
     .slice(0, 2)
     .map((r, i) => ({ ...r, delay: r.delay + i * 1100 }));
+}
+
+// ---- Any game's talk ------------------------------------------------------------------------------
+// The same people at any table, with seats numbered as that game numbers them.
+
+/** The bots at a table of any game, by their seats. */
+export interface GameCast {
+  bots: { seat: number; name: string }[];
+}
+
+/** Something a bot says at a table of any game. */
+export interface GameRemark {
+  seat: number;
+  text: string;
+  /** Wait this long (ms) before saying it. */
+  delay: number;
+}
+
+/** What a moment is to the talk: whose, how big, good or bad (a game's `Moment` will do). */
+export interface MomentSaid {
+  seat: number | null;
+  size: 1 | 2 | 3;
+  mood: "good" | "bad";
+}
+
+function sayLine(seat: number, name: string, event: TalkEvent, weight: number, rand: Rand, delay: [number, number]): GameRemark | null {
+  const options = personaFor(name).lines[event];
+  if (!options?.length || rand() > personaFor(name).chatty * weight) return null;
+  return { seat, text: pick(options, rand), delay: delay[0] + rand() * (delay[1] - delay[0]) };
+}
+
+/**
+ * What the bots say about a moment: the one whose moment it is, if it's a bot, crows or groans;
+ * one of the others cheers a good one or ribs a bad one. The bigger the moment, the likelier they
+ * speak; a small one mostly passes without a word. Never more than two.
+ */
+export function reactToMoment(m: MomentSaid, cast: GameCast, rand: Rand = Math.random): GameRemark[] {
+  const out: GameRemark[] = [];
+  const own = cast.bots.find((b) => b.seat === m.seat);
+  const weight = [0, 0.25, 0.6, 1.3][m.size]!;
+  if (own) {
+    const r = sayLine(own.seat, own.name, m.mood === "good" ? "myMoment" : "myOuch", weight, rand, [500, 1300]);
+    if (r) out.push(r);
+  }
+  const others = cast.bots.filter((b) => b.seat !== m.seat);
+  for (const b of others.sort(() => rand() - 0.5)) {
+    const r = sayLine(b.seat, b.name, m.mood === "good" ? "niceOne" : "theirOuch", weight * (m.mood === "good" ? 0.9 : 0.6), rand, [1100, 2400]);
+    if (r) {
+      out.push(r);
+      break;
+    }
+  }
+  return out.slice(0, 2);
 }
 
 /**

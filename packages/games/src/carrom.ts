@@ -19,7 +19,7 @@
 import { PHYSICS_VERSION, simulate, type Body, type World } from "@journey-to-code/physics";
 import type { PlayStyle } from "@journey-to-code/rules";
 import { angleTo, restOf, type ShotMove, type SportBody, type SportGame, type SportLook, type SportShot, type SportView } from "./sport.js";
-import { careless, clone, GameError, markReady, nextHandChoices, thinkFor, who, type BaseRules, type RoundResult, type RuleField } from "./table.js";
+import { careless, clone, GameError, markReady, nextHandChoices, thinkFor, who, type BaseRules, type RoundResult, type RuleField, markMoment, type Momentous } from "./table.js";
 
 // ---- The board ----------------------------------------------------------------------------------
 // Lengths are tenths of a millimetre: a 74 cm playing surface, pieces 31 mm across, a 41 mm striker.
@@ -174,7 +174,7 @@ export const carromPoints: CarromRules = { id: "points", name: "To 15 points", p
 const PRESETS = [carromClear, carromPoints];
 const TARGETS = [8, 15, 25];
 
-export interface CarromState {
+export interface CarromState extends Momentous {
   game: "carrom";
   rules: CarromRules;
   seats: number;
@@ -428,9 +428,14 @@ function apply(state: CarromState, seat: number, move: CarromMove): CarromState 
   }
 
   s.narration = say.join(" ");
+  // Moments: the queen covered, two or more in one flick, the striker down.
+  if (foul) markMoment(s, sunk.includes(STRIKER) ? "Striker in the pocket!" : "Striker off the board!", seat, 1, "bad");
+  else if (s.queen === "covered" && state.queen !== "covered") markMoment(s, "Queen covered! 👑", seat, 2);
+  else if (mine.length >= 2) markMoment(s, mine.length >= 3 ? `${mine.length} in one flick!` : "Two in one flick!", seat, 2);
   // The shooter's side first: clearing both with one shot is theirs.
   const cleared = [team, other].find((side) => down(s.world, side) === PIECES) ?? null;
   if (cleared !== null) {
+    if (cleared === team) markMoment(s, "Board cleared!", seat, 3);
     endBoard(s, cleared, `${s.narration} ${COLOUR[cleared]} has cleared the board.`);
   } else if (s.boardShots >= BOARD_SHOTS) {
     const [a, b] = [down(s.world, 0), down(s.world, 1)];
@@ -504,6 +509,7 @@ function view(s: CarromState, seat: number): SportView {
       badge: playing && s.turn === i ? (s.boardShots === 0 ? "Breaking" : s.queen === "pending" && s.queenBy === teamOf(i) ? "Covering" : "Shooting") : undefined,
     })),
     info: [points ? `To ${s.rules.target} points` : "First to clear", ...(playing && s.queen === "board" ? ["The queen is on the board"] : []), ...(playing && s.queen === "pending" ? ["The queen is waiting to be covered"] : [])],
+    moment: s.moment ?? null,
     narration: s.narration ?? (playing ? "Put the striker on your baseline, aim and flick." : null),
     scores: [0, 1].map((t) => ({ seats: teamSeatsOf(s.seats, t), value: points ? s.points[t]! : down(s.world, t as Side) })).filter((x) => x.seats.length),
     result: s.result,

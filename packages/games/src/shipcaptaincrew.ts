@@ -13,7 +13,7 @@ import type { PlayStyle } from "@journey-to-code/rules";
 import type { BoardGame, BoardView } from "./board.js";
 import { drink, newTally, type Tally } from "./drinks.js";
 import { drinkingField } from "./kit.js";
-import { careless, clone, GameError, nextRandom, rankSeats, who, type BaseRules } from "./table.js";
+import { careless, clone, GameError, nextRandom, rankSeats, who, type BaseRules, markMoment, type Momentous } from "./table.js";
 
 export interface ShipCaptainCrewRules extends BaseRules {
   /** Rounds to win the game. */
@@ -35,7 +35,7 @@ export const SHIP_ROLLS = 3;
 const WANTED = [6, 5, 4];
 const ABOARD = ["Looking for a ship: a six", "The ship is in: now a captain, a five", "Ship and captain: now a crew, a four"];
 
-export interface ShipCaptainCrewState {
+export interface ShipCaptainCrewState extends Momentous {
   game: "shipcaptaincrew";
   rules: ShipCaptainCrewRules;
   seats: number;
@@ -119,6 +119,9 @@ function finish(s: ShipCaptainCrewState, seat: number) {
   s.cargo[seat] = cargo;
   s.played[seat] = true;
   s.narration = cargo ? `${who(seat)} sails with a cargo of ${cargo}` : `${who(seat)} stays in port`;
+  if (cargo === 12) markMoment(s, "A full cargo: 12! ⛵", seat, 3);
+  else if (cargo >= 10) markMoment(s, `A cargo of ${cargo}!`, seat, 1);
+  else if (!cargo) markMoment(s, "Stuck in port", seat, 1, "bad");
   // The dice stay as they fell until the next roll picks them up.
   s.rolls = 0;
   s.aboard.fill(false);
@@ -232,6 +235,7 @@ function view(s: ShipCaptainCrewState, seat: number): BoardView {
       ...(rules.drinking && !over ? ["🍺 The smallest cargo drinks"] : []),
     ],
     narration: s.narration,
+    moment: s.moment ?? null,
     scores: s.won.map((value, i) => ({ seats: [i], value })),
     result: over
       ? {
