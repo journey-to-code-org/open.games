@@ -1,5 +1,5 @@
-// Table talk for the kit games: the same cast, in their own voices, saying hello and reacting
-// when a game ends. (Answers to people's chat come from the shared reply lines.)
+// Table talk for the kit games: the same cast, in their own voices, saying hello, reacting to a
+// moment (reactToMoment), and reacting when a game ends. (Answers to people's chat come from the shared reply lines.)
 import { personaFor, type Voice } from "@journey-to-code/rules";
 import type { KitGameId, KitSummary } from "./kit.js";
 import { isBoardGame, isFieldGame, isSportGame } from "./registry.js";
@@ -54,4 +54,92 @@ export function reactToKit(before: KitSummary, after: KitSummary, cast: Cast, ra
     .map((b) => line(b.seat, b.name, after.winners?.includes(b.seat) ? "won" : after.order?.at(-1) === b.seat ? "lost" : "someoneWon", 2, rand, [500, 2400], after.game))
     .filter((r): r is KitRemark => r !== null);
   return out.slice(0, 3).map((r, i) => ({ ...r, delay: r.delay + i * 900 }));
+}
+
+// ---- A moment (a strike, a Yacht, checkmate: `Moment` on a sport's or a board's view) ------------
+
+type MomentEvent = "niceOne" | "myMoment" | "myOuch" | "theirOuch";
+
+/** Each voice's lines for a moment: someone else's good one (cheered) or bad one (ribbed), and their own. */
+const MOMENT_LINES: Record<Voice, Partial<Record<MomentEvent, string[]>>> = {
+  warm: {
+    niceOne: ["Ooh, nice one! 👏", "Look at you! 😊", "Well done! 👏", "Beautiful! ❤️"],
+    myMoment: ["Oh! I did it! 😊", "Would you look at that 🥰", "Yay! 🎉"],
+    myOuch: ["Oh dear 😅", "Oops! 🙈", "Oh well, next time 😊"],
+    theirOuch: ["Aw, bad luck 😕", "Oh no! You'll get it back ❤️", "So close 😅"],
+  },
+  dry: {
+    niceOne: ["Not bad. 👍", "Huh. Okay. 👍", "Lucky. 🙄"],
+    myMoment: ["Yep. 😎", "As planned.", "😎"],
+    myOuch: ["Figures. 🙄", "Ugh.", "Of course. 😤"],
+    theirOuch: ["Heh. 😏", "Tough break.", "Oof. 😏"],
+  },
+  goofy: {
+    niceOne: ["WHAT 🤯", "Do that again!! 🔥🔥", "Okay show-off 😂"],
+    myMoment: ["Did everybody see that?! 🥳", "I'm a genius 🤓", "Put it on the fridge! 😎"],
+    myOuch: ["I meant to do that 🤡", "Nobody saw that 🙈", "Ow 😭😂"],
+    theirOuch: ["Oopsie 🤭", "Hahaha sorry 😂", "That's going in the highlight reel 🤣"],
+  },
+  sharp: {
+    niceOne: ["Good. 👏", "Respect. 👏", "Hm, well played."],
+    myMoment: ["Mine 😏", "💪", "Exactly 😈"],
+    myOuch: ["Argh. 😤", "Hmph.", "That won't happen again. 😣"],
+    theirOuch: ["😈", "I'll take it. 😏", "Shame. 😏"],
+  },
+  quiet: {
+    niceOne: ["👏", "🙂"],
+    myMoment: ["🙂", "😌"],
+    myOuch: ["😑", "Hm."],
+    theirOuch: ["🙂"],
+  },
+  nervous: {
+    niceOne: ["Wow!! How?! 🤩", "Teach me that 🤩", "You're so good 😳"],
+    myMoment: ["Wait, that worked?! 😲", "I did it?! 🥹", "Was that me?? 😳"],
+    myOuch: ["Sorry! Sorry! 😬", "I panicked 😰", "Oh no 🙈"],
+    theirOuch: ["Oh! Are you okay? 😬", "That happens to me all the time 😅"],
+  },
+  dramatic: {
+    niceOne: ["MAGNIFICENT 😭👏", "I'm not crying, you're crying 😭", "Poetry. Pure poetry ✨"],
+    myMoment: ["Behold! ✨", "They'll write songs about this 🎭", "I am UNSTOPPABLE 💅"],
+    myOuch: ["Betrayed by fate 😩", "Why. Why me 😭", "The tragedy 🎭"],
+    theirOuch: ["The drama! 😱", "Oh, the humanity 🎭", "Gasp 😱"],
+  },
+};
+
+/** What a moment is to the talk: whose, how big, good or bad (a game's `Moment` will do). */
+export interface MomentSaid {
+  seat: number | null;
+  size: 1 | 2 | 3;
+  mood: "good" | "bad";
+}
+
+function momentLine(seat: number, name: string, event: MomentEvent, weight: number, rand: Rand, delay: [number, number]): KitRemark | null {
+  const persona = personaFor(name);
+  const options = MOMENT_LINES[persona.voice ?? "warm"][event] ?? MOMENT_LINES.warm[event];
+  if (!options?.length || rand() > persona.chatty * weight) return null;
+  return { seat, text: options[Math.floor(rand() * options.length)]!, delay: delay[0] + rand() * (delay[1] - delay[0]) };
+}
+
+/**
+ * What the bots say about a moment: the one whose moment it is, if it's a bot, crows or groans;
+ * one of the others cheers a good one or ribs a bad one. The bigger the moment, the likelier they
+ * speak; a small one mostly passes without a word. Never more than two.
+ */
+export function reactToMoment(m: MomentSaid, cast: Cast, rand: Rand = Math.random): KitRemark[] {
+  const out: KitRemark[] = [];
+  const own = cast.bots.find((b) => b.seat === m.seat);
+  const weight = [0, 0.25, 0.6, 1.3][m.size]!;
+  if (own) {
+    const r = momentLine(own.seat, own.name, m.mood === "good" ? "myMoment" : "myOuch", weight, rand, [500, 1300]);
+    if (r) out.push(r);
+  }
+  const others = cast.bots.filter((b) => b.seat !== m.seat);
+  for (const b of others.sort(() => rand() - 0.5)) {
+    const r = momentLine(b.seat, b.name, m.mood === "good" ? "niceOne" : "theirOuch", weight * (m.mood === "good" ? 0.9 : 0.6), rand, [1100, 2400]);
+    if (r) {
+      out.push(r);
+      break;
+    }
+  }
+  return out.slice(0, 2);
 }
