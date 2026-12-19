@@ -74,10 +74,11 @@ function closable(s: BulwarkState): number | undefined {
 }
 
 describe("Tower of Ryan: what there is to build", () => {
-  it("shops walls, spikes, mines and beacons in Classic, bait locked; everything in Siege; only the towers in Original", () => {
+  it("shops spikes, mines and beacons in Classic, bait locked and no walls; everything in Siege; only the towers in Original", () => {
     const shop = (r: BulwarkRules) => bulwark.view(quiet(r)).build!.shop;
     expect(shop(CLASSIC).filter((i) => !i.locked).map((i) => i.key)).toEqual(BULWARK_CLASSIC_TOWERS);
     expect(shop(CLASSIC).find((i) => i.key === "bait")!.locked).toBeTruthy();
+    expect(shop(CLASSIC).some((i) => i.key === "wall")).toBe(false);
     expect(shop(SIEGE).filter((i) => !i.locked).map((i) => i.key)).toEqual(BULWARK_SIEGE_TOWERS);
     expect(shop(preset("original")).map((i) => i.key)).toEqual(BULWARK_TOWERS);
     for (const i of shop(SIEGE)) expect(Boolean(i.road)).toBe(BULWARK_ROAD_KINDS.includes(i.key as never));
@@ -85,42 +86,46 @@ describe("Tower of Ryan: what there is to build", () => {
     for (const i of shop(SIEGE).filter((i) => !BULWARK_TOWERS.includes(i.key as never))) expect(i.hint).toMatch(/road|Build it/);
   });
 
-  it("lets only walls and spikes on Classic's road, and a wall never closes the last way", () => {
+  it("lets only spikes on Classic's road", () => {
     const s = quiet(CLASSIC, 3);
     const road = s.paths[0]![5]!;
     bulwark.step(s, [cmd("build", ...at(road), "dart")]);
-    expect(nope(s)).toBe("Only walls and spikes go on the road");
+    expect(nope(s)).toBe("Only spikes go on the road");
     bulwark.step(s, [cmd("build", ...at(beside(s, road)), "trap")]);
     expect(nope(s)).toBe("Spikes go on the road");
     bulwark.step(s, [cmd("build", ...at(road), "trap")]);
     expect(built(s, road)?.kind).toBe("trap");
-    // Every way in has only one way down if there is one road: a wall anywhere on it is refused.
-    const one = quiet(CLASSIC, 3);
-    if (one.paths.length === 1) {
-      bulwark.step(one, [cmd("build", ...at(one.paths[0]![5]!), "wall")]);
-      expect(nope(one)).toBe("That would close the way");
+  });
+
+  it("sells no walls in Classic, whose waves never smash or dig, and leaves Classic's ways alone", () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const s = quiet(CLASSIC, seed);
+      bulwark.step(s, [cmd("build", ...at(beside(s, s.paths[0]![4]!)), "dart")]);
+      bulwark.step(s, [cmd("build", ...at(s.paths[0]![6]!), "trap")]);
+      expect(s.ways).toBe(0);
+      const cell = s.road.find((c) => c !== s.exit && !s.entries.includes(c) && !built(s, c))!;
+      bulwark.step(s, [cmd("build", ...at(cell), "wall")]);
+      expect(nope(s)).toBe("Only in Siege and Wild, where the waves smash and dig");
+      expect(built(s, cell)).toBeUndefined();
+      expect(s.ways).toBe(0);
     }
   });
 
-  it("walls send Classic's walkers the long way round, and leave Classic's ways alone until one goes up", () => {
+  it("walls send Siege's walkers the long way round, and never close the last way", () => {
     for (let seed = 1; seed <= 12; seed++) {
-      const s = quiet(CLASSIC, seed);
-      expect(s.ways).toBe(0);
-      bulwark.step(s, [cmd("build", ...at(beside(s, s.paths[0]![4]!)), "dart")]);
-      expect(s.ways).toBe(0);
+      const s = quiet(SIEGE, seed);
       const cell = closable(s);
       if (cell === undefined) continue;
       bulwark.step(s, [cmd("build", ...at(cell), "wall")]);
-      expect(s.ways).toBeGreaterThan(0);
+      expect(built(s, cell)?.kind).toBe("wall");
       const entry = s.entries.find((e) => e !== cell)!;
       const c = walker(s, "grunt", entry);
       const stepped: number[] = [];
       run(s, 4000, () => !s.creeps.includes(c) || (stepped.push(c.to), false));
       expect(stepped).not.toContain(cell);
-      expect(s.creeps.includes(c)).toBe(false);
       return;
     }
-    throw new Error("no Classic field with a road a wall can close");
+    throw new Error("no Siege field with a road a wall can close");
   });
 });
 

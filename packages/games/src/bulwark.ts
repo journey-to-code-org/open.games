@@ -148,13 +148,15 @@ export type TowerKind = "dart" | "mortar" | "frost" | "tesla" | "sniper" | "bait
 /** The towers that shoot. */
 export const BULWARK_TOWERS: TowerKind[] = ["dart", "mortar", "frost", "tesla", "sniper"];
 /**
- * What there is to build in Classic: the towers that shoot, and walls and spikes (the only things
- * that may go on the road there), a gold mine and a beacon. Original keeps to the towers that shoot.
+ * What there is to build in Classic: the towers that shoot, spikes (the only thing that may go on
+ * the road there), a gold mine and a beacon. No walls: Classic's waves never smash or lay road, and
+ * its roads split only round a hex into two lanes of the same length, so on most fields a wall did
+ * nothing but send them down the other lane. Original keeps to the towers that shoot.
  */
-export const BULWARK_CLASSIC_TOWERS: TowerKind[] = [...BULWARK_TOWERS, "ballista", "wall", "trap", "mine", "beacon"];
-/** What there is to build in Siege and Wild: all that, and bait for the smashers. */
-export const BULWARK_SIEGE_TOWERS: TowerKind[] = [...BULWARK_CLASSIC_TOWERS, "bait"];
-/** What may go on the road in every mode but Original: walls block it, spikes don't. */
+export const BULWARK_CLASSIC_TOWERS: TowerKind[] = [...BULWARK_TOWERS, "ballista", "trap", "mine", "beacon"];
+/** What there is to build in Siege and Wild: all that, walls the smashers must break or the waves dig round, and bait. */
+export const BULWARK_SIEGE_TOWERS: TowerKind[] = [...BULWARK_TOWERS, "ballista", "wall", "trap", "mine", "beacon", "bait"];
+/** What may go on the road where it is in the shop: walls block it (Siege and Wild), spikes don't. */
 export const BULWARK_ROAD_KINDS: TowerKind[] = ["wall", "trap"];
 /** @deprecated Wild has what Siege has: BULWARK_SIEGE_TOWERS. */
 export const BULWARK_WILD_TOWERS: TowerKind[] = BULWARK_SIEGE_TOWERS;
@@ -631,7 +633,9 @@ const shopKinds = (s: BulwarkState): TowerKind[] => (s.rules.mode === "original"
 function lockOf(s: BulwarkState, kind: TowerKind): string | undefined {
   if (shopKinds(s).includes(kind)) return undefined;
   if (s.rules.mode === "original") return "Not in Original: try Standard, Siege or Wild";
-  return kind === "bait" ? "Only in Siege and Wild, where brutes smash towers" : "Not in this game";
+  if (kind === "bait") return "Only in Siege and Wild, where brutes smash towers";
+  if (kind === "wall") return "Only in Siege and Wild, where the waves smash and dig";
+  return "Not in this game";
 }
 
 function stat(s: BulwarkState, t: Tower, near?: Map<number, Tower>): Level {
@@ -1791,7 +1795,7 @@ function obey(s: BulwarkState, seat: number, input: BulwarkInput) {
     const lock = lockOf(s, kind);
     if (lock) return refuse(lock);
     const onRoad = waysOf(s).road[cell] === 1;
-    if (onRoad && !BULWARK_BUILD_ON_ROAD[s.rules.mode] && !BULWARK_ROAD_KINDS.includes(kind)) return refuse("Only walls and spikes go on the road");
+    if (onRoad && !BULWARK_BUILD_ON_ROAD[s.rules.mode] && !BULWARK_ROAD_KINDS.includes(kind)) return refuse(shopKinds(s).includes("wall") ? "Only walls and spikes go on the road" : "Only spikes go on the road");
     if (kind === "trap" && !onRoad) return refuse("Spikes go on the road");
     if (standing) return refuse("Something is there");
     if (!mayBuild(s, seat, cell)) return refuse(`That's ${who(s.zones[cell]! % s.seats)}'s side`);
@@ -2328,7 +2332,8 @@ function buildOf(s: BulwarkState): ArcadeBuild {
   const by = towersByCell(s);
   const open = shopKinds(s);
   // What isn't in this game is still shown, locked, with where to find it (Original shows only its own).
-  const listed = s.rules.mode === "original" ? open : BULWARK_SIEGE_TOWERS;
+  // Walls aren't shown where they're not sold: in Classic they would do nothing.
+  const listed = s.rules.mode === "original" ? open : BULWARK_SIEGE_TOWERS.filter((k) => k !== "wall" || open.includes(k));
   const shop: ArcadeBuild["shop"] = listed.map((key) => {
     const lock = open.includes(key) ? undefined : lockOf(s, key);
     return { key, label: TOWERS[key].label, cost: costOf(s, key, 1), hint: TOWERS[key].hint, range: TOWERS[key].levels[0].range, tone: TOWERS[key].tone, ...(BULWARK_ROAD_KINDS.includes(key) ? { road: true } : {}), ...(lock ? { locked: lock } : {}) };
@@ -2782,7 +2787,7 @@ export const bulwark: ArcadeGame<BulwarkRules, AnyBulwarkState, BulwarkInput> = 
       "The field is hexes, and every tower's reach is counted in them. Waves come in by every way in, round and round.",
       "Every tenth wave is a boss. Flyers ignore the roads, and mortars cannot hit them.",
       "Two powers for gold, each once in a while: a meteor on a hex, and a blizzard that slows the whole field.",
-      "Besides towers: walls block a hex of road so the waves walk the long way round (never closing the last way), spikes on the road stab whatever walks over them, a gold mine pays every wave, and a beacon makes the towers round it hit harder.",
+      `Besides towers: ${rules.mode === "siege" || rules.mode === "wild" ? "walls block a hex of road so the waves walk the long way round or smash through (never closing the last way), " : ""}spikes on the road stab whatever walks over them, a gold mine pays every wave, and a beacon makes the towers round it hit harder.`,
       ...(rules.mode === "siege" || rules.mode === "wild"
         ? [
             `${rules.mode === "wild" ? "Wild is Siege and more. " : "Siege: "}Towers may go on the road too, so long as every way in keeps a way to the gate.`,

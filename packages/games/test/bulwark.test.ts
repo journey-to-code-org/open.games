@@ -171,7 +171,7 @@ describe("Tower of Ryan (bulwark): play", () => {
     // Classic: never on a road, any road.
     for (const road of [s.paths[0]![3]!, s.entries.at(-1)!, s.exit]) {
       bulwark.step(s, [cmd("build", ...at(road))]);
-      expect(s.events.find((e) => e.kind === "nope")?.text).toBe("Only walls and spikes go on the road");
+      expect(s.events.find((e) => e.kind === "nope")?.text).toBe("Only spikes go on the road");
     }
     s.bank = 10;
     const [c2, r2] = beside(s, 12);

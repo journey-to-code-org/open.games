@@ -141,7 +141,7 @@ describe("Tower of Ryan: the same commands, the same game", () => {
     const s = quiet(3, CLASSIC);
     for (const cell of [...s.entries, s.exit, ...s.road.slice(0, 10)]) {
       bulwark.step(s, [cmd("build", ...at(cell))]);
-      expect(nope(s)).toBe("Only walls and spikes go on the road");
+      expect(nope(s)).toBe("Only spikes go on the road");
     }
     expect(bulwark.view(s).build!.closed).toEqual(s.road);
     expect(bulwark.view(s).build!.laid).toBeUndefined();
