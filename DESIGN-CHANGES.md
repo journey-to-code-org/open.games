@@ -3,6 +3,15 @@
 The calls made where a request left room, and why, newest first. The screens and sounds are in
 open.parlor (its own `DESIGN-CHANGES.md`, on the branch of the same name).
 
+## No walls in Classic (0.1.67)
+
+Asked for: "tower of ryan shows walls in modes where the enemies do nothing to make them useful".
+
+- **Classic's waves never smash a tower or lay road**, and its roads split only round a hex, into two lanes of the same length. Measured over 300 seeds: every field had hexes a wall could go on, but on 248 of them no wall made the walk to the gate any longer; it just sent the waves down the other lane. On the rest the most it added was 8 hexes.
+- **Call: walls are gone from Classic's shop altogether**, not shown locked, and a build order for one is refused ("Only in Siege and Wild, where the waves smash and dig"). Classic's road takes spikes only ("Only spikes go on the road"). The Original never had them.
+- **Siege and Wild keep walls**: there brutes and bosses have to break them or go round, and grunts dig new road round them, so where a wall goes matters.
+- A Classic game saved with walls standing keeps them: they still block, and can be sold.
+
 ## The ballista, named fields, a fairer boss in Wild, smarter bots (0.1.53, same branch)
 
 Asked for: the follow-up list, "implement each of these besides shipping it".
