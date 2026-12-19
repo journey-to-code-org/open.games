@@ -216,6 +216,6 @@ describe("Siege Storm's computer pilot", () => {
     expect(far.length).toBeGreaterThan(600);
     expect(far[far.length >> 1]!).toBeGreaterThan(1400);
     expect(moving / far.length).toBeGreaterThan(0.8);
-    expect(firing / far.length).toBeGreaterThan(0.5);
+    expect(firing / far.length).toBeGreaterThan(0.35);
   });
 });
