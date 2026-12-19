@@ -196,3 +196,71 @@ describe("Siege Storm's crews", () => {
     expect(s.pilots[1]!.score - before).toBeGreaterThanOrEqual(50 * 2);
   });
 });
+
+describe("Siege Storm's computer pilot", () => {
+  it("goes out to the fight, moving and firing, rather than waiting at the gate", () => {
+    const s = fresh("standard", 1, 42);
+    const far: number[] = [];
+    let moving = 0;
+    let firing = 0;
+    for (let t = 0; t < 60 * 90; t++) {
+      const input = siegestorm.bot(s, 0, { skill: 1, sloppy: 0 }, () => 0.5);
+      siegestorm.step(s, [input]);
+      if (s.wave < 1 || s.breath >= 0) continue;
+      const p = s.pilots[0]!;
+      far.push(Math.hypot(p.x - 3000, p.y - 3000));
+      if (input.dx || input.dy) moving++;
+      if (input.aim !== SIEGESTORM_NO_AIM) firing++;
+    }
+    far.sort((a, b) => a - b);
+    expect(far.length).toBeGreaterThan(600);
+    expect(far[far.length >> 1]!).toBeGreaterThan(1400);
+    expect(moving / far.length).toBeGreaterThan(0.8);
+    expect(firing / far.length).toBeGreaterThan(0.35);
+  });
+});
+
+describe("Siege Storm with a commander", () => {
+  it("gives the first seat no ship and every tower, for a fifth less; the pilots can't build", () => {
+    const s = fresh("commander", 3);
+    expect(s.commander).toBe(0);
+    let v = siegestorm.view(s);
+    expect(v.things.filter((t) => t.kind === "ship").map((t) => t.seat).sort()).toEqual([1, 2]);
+    expect(v.pilots[0]!.stats.some((x) => x.key === "commander")).toBe(true);
+    const [col, row] = openCell(s);
+    const gold = s.gold;
+    // A pilot's order is refused.
+    siegestorm.step(s, [siegestorm.idle, order(s, 1, { cmd: "build", col, row, kind: "dart" }), siegestorm.idle]);
+    expect(s.towers).toHaveLength(0);
+    // The commander's goes up, for four fifths of the price.
+    siegestorm.step(s, [order(s, 0, { cmd: "build", col, row, kind: "dart" }), siegestorm.idle, siegestorm.idle]);
+    expect(s.towers).toHaveLength(1);
+    expect(s.gold).toBe(gold - Math.round((siegestormBuildCost(0, "dart") * 4) / 5));
+    // Anyone may mark a hex; the mark is seen for a while, then gone.
+    siegestorm.step(s, [siegestorm.idle, order(s, 1, { cmd: "mark", col: 2, row: 2 }), siegestorm.idle]);
+    v = siegestorm.view(s);
+    expect(v.things.some((t) => t.kind === "mark" && t.seat === 1)).toBe(true);
+    for (let i = 0; i < 60 * 5; i++) siegestorm.step(s, [siegestorm.idle, siegestorm.idle, siegestorm.idle]);
+    expect(siegestorm.view(s).things.some((t) => t.kind === "mark")).toBe(false);
+  });
+
+  it("puts the commander in the last seat when asked, and nobody in command alone", () => {
+    expect((siegestorm.newGame(siegestorm.normalize({ id: "commander", commander: 2 }), 4, 1) as SiegestormState).commander).toBe(3);
+    const alone = siegestorm.newGame(siegestorm.normalize({ id: "commander" }), 1, 1) as SiegestormState;
+    expect(alone.commander).toBe(-1);
+    expect(siegestorm.view(alone).things.some((t) => t.kind === "ship")).toBe(true);
+  });
+
+  it("lets a computer commander build and mark while computer pilots fly", () => {
+    const s = fresh("commander", 2, 9);
+    let marks = 0;
+    for (let t = 0; t < 60 * 60; t++) {
+      siegestorm.step(s, [siegestorm.bot(s, 0, { skill: 1, sloppy: 0 }, () => 0.5), siegestorm.bot(s, 1, { skill: 1, sloppy: 0 }, () => 0.5)]);
+      marks += siegestorm.view(s).events.filter((e) => e.kind === "mark").length;
+    }
+    expect(s.towers.length).toBeGreaterThan(2);
+    expect(s.towers.every((t) => t.seat === 0)).toBe(true);
+    expect(marks).toBeGreaterThan(0);
+    expect(s.pilots[1]!.score).toBeGreaterThan(0);
+  });
+});
