@@ -1285,41 +1285,62 @@ function bot(s: SiegestormState, seat: number, style: PlayStyle, rand: () => num
     else if (s.gold >= buildCost(s, kind)) {
       const cell = bestCell(s, TOWERS[kind].range[0], rand);
       if (cell) order = { n, cmd: "build", col: cell[0], row: cell[1], kind };
-    } else if (seat === 0 && s.breath > RATE * 4 && skill > 0.8 && s.towers.length >= 4 && !s.foes.length && rand() < 0.2) order = { n, cmd: "send", col: 0, row: 0, kind: "dart" };
+    } else if (seat === 0 && s.breath > RATE * 4 && skill > 0.8 && s.towers.length >= 4 && !s.foes.length && !s.shards.length && rand() < 0.35) order = { n, cmd: "send", col: 0, row: 0, kind: "dart" };
   }
   if (ship.down > 0) return { ...IDLE, ...order };
-  // Where to be: by a shard worth fetching, else between the gate and the nearest shape.
+  // Where to be. A good pilot goes out to the fight: it picks the shape nearest to getting through
+  // (or the boss), circles it at a safe distance while it shoots, darts for shards when they're close
+  // and the air is clear, sweeps up what's left between waves, and waits by the road the next wave
+  // comes down.
   const [gx, gy] = cellXY(GATE_CELL);
   let tx = gx + (seat - 1.5) * 300;
   let ty = gy + 500;
   let nearest: Foe | null = null;
   let nd = Infinity;
+  let prey: Foe | null = null;
+  let preyScore = Infinity;
   for (const f of s.foes) {
     const d = sq(f.x - ship.x) + sq(f.y - ship.y);
     if (d < nd) {
       nd = d;
       nearest = f;
     }
+    // Close to the gate counts for a lot; close to me, for some; a boss, for everything.
+    const score = Math.sqrt(sq(f.x - gx) + sq(f.y - gy)) + Math.sqrt(d) * 0.6 - (f.kind === "boss" ? 6000 : 0) - (f.kind === "chaser" && d < 1500 * 1500 ? 2500 : 0);
+    if (score < preyScore) {
+      preyScore = score;
+      prey = f;
+    }
   }
+  const nearBullets = s.bullets.filter((b) => sq(b.x - ship.x) + sq(b.y - ship.y) < 900 * 900).length;
+  const shardReach = !s.foes.length ? 6000 : nearBullets ? 700 : 1700;
   const shard = s.shards.reduce<Shard | null>((best, sh) => {
     const d = sq(sh.x - ship.x) + sq(sh.y - ship.y);
-    return d < 2400 * 2400 && (!best || d < sq(best.x - ship.x) + sq(best.y - ship.y)) ? sh : best;
+    return d < shardReach * shardReach && (!best || d < sq(best.x - ship.x) + sq(best.y - ship.y)) ? sh : best;
   }, null);
   if (shard) {
     tx = shard.x;
     ty = shard.y;
-  } else if (nearest) {
-    const [vx, vy] = toward(gx, gy, nearest.x, nearest.y, 900);
-    tx = gx + vx;
-    ty = gy + vy;
+  } else if (prey) {
+    // Circle it: stand off, and slide round it, one way for even seats and the other for odd.
+    const keep = FOES[prey.kind].r + (prey.kind === "boss" ? 2000 : 1000);
+    const ax = ship.x - prey.x;
+    const ay = ship.y - prey.y;
+    const d = Math.sqrt(ax * ax + ay * ay) || 1;
+    const turn = (seat % 2 ? -1 : 1) * 0.55;
+    const ux = (ax / d) * Math.cos(turn) - (ay / d) * Math.sin(turn);
+    const uy = (ax / d) * Math.sin(turn) + (ay / d) * Math.cos(turn);
+    tx = prey.x + ux * keep;
+    ty = prey.y + uy * keep;
+  } else if (s.breath > 0 && s.coming.length) {
+    // Between waves: out by the road the next one comes down, part of the way from the gate.
+    const road = s.roads[s.coming[0]!.road]!;
+    const [rx, ry] = cellXY(road[Math.floor(road.length * 0.45)]!);
+    tx = rx + (seat - 1.5) * 350;
+    ty = ry;
   }
-  // A crew keeps together, so the tether between them does its work: the others fly on the lead ship's wing.
-  const lead = s.pilots.find((p, i) => i !== seat && p.down === 0 && i < seat);
-  if (lead && !shard && skill > 0.5) {
-    const side = seat % 2 ? 1 : -1;
-    tx = Math.round((tx + lead.x + side * 1300) / 2);
-    ty = Math.round((ty + lead.y + 500) / 2);
-  }
+  tx = Math.max(250, Math.min(W - 250, tx));
+  ty = Math.max(250, Math.min(H - 250, ty));
   let mx = tx - ship.x;
   let my = ty - ship.y;
   // Keep off shapes and bullets.
@@ -1332,8 +1353,12 @@ function bot(s: SiegestormState, seat: number, style: PlayStyle, rand: () => num
       my += (dy / d) * weight * (reach - d) * skill;
     }
   };
-  for (const f of s.foes) avoid(f.x, f.y, FOES[f.kind].r + 500, 6);
-  for (const b of s.bullets) avoid(b.x + b.vx * 8, b.y + b.vy * 8, 420, 9);
+  for (const f of s.foes) avoid(f.x, f.y, FOES[f.kind].r + 600, 7);
+  // Bullets: where each is now and where it will be in a moment, so it steps out of the line, not just away.
+  for (const b of s.bullets) {
+    avoid(b.x + b.vx * 6, b.y + b.vy * 6, 480, 10);
+    avoid(b.x + b.vx * 14, b.y + b.vy * 14, 380, 6);
+  }
   const len = Math.sqrt(mx * mx + my * my);
   const quant = (v: number) => Math.round(v / 25) * 25;
   let dx = 0;
@@ -1346,13 +1371,14 @@ function bot(s: SiegestormState, seat: number, style: PlayStyle, rand: () => num
     dx = quant((rand() - 0.5) * 100);
     dy = quant((rand() - 0.5) * 100);
   }
-  // Aim at the nearest shape, to the nearest fifteen degrees.
+  // Aim at what it's hunting if it's in range, else at the nearest shape, to the nearest fifteen degrees.
   let aim = SIEGESTORM_NO_AIM;
-  if (nearest && nd < 3200 * 3200) {
-    const a = (Math.atan2(nearest.y - ship.y, nearest.x - ship.x) * 18000) / Math.PI;
+  const at = prey && sq(prey.x - ship.x) + sq(prey.y - ship.y) < 3000 * 3000 && !(nearest && nd < 900 * 900) ? prey : nearest;
+  if (at && sq(at.x - ship.x) + sq(at.y - ship.y) < 3200 * 3200) {
+    const a = (Math.atan2(at.y - ship.y, at.x - ship.x) * 18000) / Math.PI;
     aim = ((Math.round(a / 1500) * 1500) % 36000 + 36000) % 36000;
   }
-  const crowded = s.bullets.filter((b) => sq(b.x - ship.x) + sq(b.y - ship.y) < 700 * 700).length;
+  const crowded = s.bullets.filter((b) => sq(b.x - ship.x) + sq(b.y - ship.y) < 750 * 750).length;
   const bomb = ship.bombs > 0 && crowded >= 6 && skill > 0.5;
   return input({ dx, dy, aim, bomb, ...order });
 }

@@ -196,3 +196,26 @@ describe("Siege Storm's crews", () => {
     expect(s.pilots[1]!.score - before).toBeGreaterThanOrEqual(50 * 2);
   });
 });
+
+describe("Siege Storm's computer pilot", () => {
+  it("goes out to the fight, moving and firing, rather than waiting at the gate", () => {
+    const s = fresh("standard", 1, 42);
+    const far: number[] = [];
+    let moving = 0;
+    let firing = 0;
+    for (let t = 0; t < 60 * 90; t++) {
+      const input = siegestorm.bot(s, 0, { skill: 1, sloppy: 0 }, () => 0.5);
+      siegestorm.step(s, [input]);
+      if (s.wave < 1 || s.breath >= 0) continue;
+      const p = s.pilots[0]!;
+      far.push(Math.hypot(p.x - 3000, p.y - 3000));
+      if (input.dx || input.dy) moving++;
+      if (input.aim !== SIEGESTORM_NO_AIM) firing++;
+    }
+    far.sort((a, b) => a - b);
+    expect(far.length).toBeGreaterThan(600);
+    expect(far[far.length >> 1]!).toBeGreaterThan(1400);
+    expect(moving / far.length).toBeGreaterThan(0.8);
+    expect(firing / far.length).toBeGreaterThan(0.5);
+  });
+});
