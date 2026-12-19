@@ -76,7 +76,7 @@ describe("Siege Storm", () => {
 
   it("turns a shard picked up into gold and one more on the multiplier", () => {
     const s = fresh();
-    const ship = s.ships[0]!;
+    const ship = s.pilots[0]!;
     s.shards.push({ id: 9999, x: ship.x + 50, y: ship.y, vx: 0, vy: 0, life: 100 });
     const gold = s.gold;
     siegestorm.step(s, [siegestorm.idle]);
@@ -87,7 +87,7 @@ describe("Siege Storm", () => {
 
   it("costs the gate a life and halves the multiplier when a ship is hit, and brings it back at the gate", () => {
     const s = fresh();
-    const ship = s.ships[0]!;
+    const ship = s.pilots[0]!;
     ship.ghost = 0;
     s.mult = 9;
     s.bullets.push({ id: 9999, x: ship.x, y: ship.y, vx: 0, vy: 0, life: 50, r: 60 });
@@ -163,5 +163,36 @@ describe("Siege Storm", () => {
     s.breath = 1;
     siegestorm.step(s, [siegestorm.idle]);
     expect(s.queue.length + s.foes.length).toBe(count);
+  });
+});
+
+describe("Siege Storm's crews", () => {
+  it("joins two ships flying close together with a beam that hurts what it crosses", () => {
+    const s = fresh("standard", 2);
+    const [a, b] = s.pilots;
+    a!.x = 2000; a!.y = 1000; b!.x = 3500; b!.y = 1000;
+    const foe = { id: 900, kind: "trooper" as const, x: 2750, y: 1000, hp: 50, max: 50, road: 0, at: 1, slow: 0, slowPct: 100, cool: 0, pace: 0, turn: 0, phase: 0, walked: 0, hit: 0, by: -1, byAt: 0 };
+    s.foes.push(foe);
+    s.tick = 7;
+    siegestorm.step(s, [siegestorm.idle, siegestorm.idle]);
+    expect(siegestorm.view(s).things.some((t) => t.kind === "tether")).toBe(true);
+    expect(foe.hp).toBeLessThan(50);
+    // Too far apart: no beam.
+    b!.x = 5900;
+    expect(siegestorm.view(s).things.some((t) => t.kind === "tether")).toBe(false);
+  });
+
+  it("pays double for a crossfire", () => {
+    const s = fresh("standard", 2);
+    s.pilots[0]!.x = 500; s.pilots[1]!.x = 5500;
+    const foe = { id: 901, kind: "trooper" as const, x: 1500, y: 1200, hp: 2, max: 2, road: 0, at: 1, slow: 0, slowPct: 100, cool: 0, pace: 0, turn: 0, phase: 0, walked: 0, hit: 0, by: -1, byAt: 0 };
+    s.foes.push(foe);
+    s.shots.push({ id: 902, seat: 0, x: 1500, y: 1200, vx: 0, vy: 0, life: 5, damage: 1 });
+    siegestorm.step(s, [siegestorm.idle, siegestorm.idle]);
+    const before = s.pilots[1]!.score;
+    s.shots.push({ id: 903, seat: 1, x: foe.x, y: foe.y, vx: 0, vy: 0, life: 5, damage: 1 });
+    siegestorm.step(s, [siegestorm.idle, siegestorm.idle]);
+    expect(foe.hp).toBeLessThanOrEqual(0);
+    expect(s.pilots[1]!.score - before).toBeGreaterThanOrEqual(50 * 2);
   });
 });

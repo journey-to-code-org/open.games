@@ -24,6 +24,10 @@
 //     other, an aimed stream once it is hurt), then round again, tougher. Worse at a third of its
 //     health. It leaves duct tape, which mends five of the gate's lives, and every ship a bomb.
 //
+// A crew (up to four) shares the bank, the multiplier and the gate. Two ships flying within
+// `SIEGESTORM_TETHER_REACH` of each other are joined by a beam that hurts every shape it crosses, and
+// a shape one pilot has been shooting that another brings down pays double: a crossfire.
+//
 // The towers (from Tower of Ryan), each with two upgrades: Dart (quick single shots), Frost (slows
 // all it hits), Mortar (slow, and hurts round where it lands) and Tesla (jumps from shape to shape).
 // A tower can be sold for most of what was spent on it. Between waves there is a breath to build in;
@@ -86,6 +90,12 @@ const BOMB_REACH = 2400;
 const MAX_LIVES = 99;
 const MAX_BOMBS = 9;
 const TONES = ["blue", "red", "green", "gold"];
+/** Two ships this close are joined by a beam that hurts the shapes it crosses. */
+export const SIEGESTORM_TETHER_REACH = 2200;
+const TETHER_EVERY = 8;
+const TETHER_WIDTH = 60;
+/** A shape brought down by one pilot within this long of another's hitting it pays double. */
+const CROSSFIRE_TICKS = 45;
 const SHELL_CYCLE = RATE * 7;
 const SHELL_SHUT = RATE * 4;
 
@@ -206,6 +216,9 @@ interface Foe {
   /** Ticks it has been walking: how far along it is, for towers choosing a target. */
   walked: number;
   hit: number;
+  /** The last pilot whose shot hit it, and when, for a crossfire. -1 for none. */
+  by: number;
+  byAt: number;
 }
 
 interface Shot {
@@ -277,7 +290,7 @@ export interface SiegestormState {
   nextId: number;
   roads: number[][];
   closed: number[];
-  ships: Ship[];
+  pilots: Ship[];
   foes: Foe[];
   shots: Shot[];
   bullets: Bullet[];
@@ -386,7 +399,7 @@ function newGame(rules: SiegestormRules, seats: number, seed: number): Siegestor
     nextId: 1,
     roads: [],
     closed: [],
-    ships: [],
+    pilots: [],
     foes: [],
     shots: [],
     bullets: [],
@@ -407,7 +420,7 @@ function newGame(rules: SiegestormRules, seats: number, seed: number): Siegestor
     const ship = newShip();
     ship.bombs = rules.bombs;
     ship.x += (i - (n - 1) / 2) * 260;
-    s.ships.push(ship);
+    s.pilots.push(ship);
   }
   return s;
 }
@@ -462,7 +475,7 @@ function startWave(s: SiegestormState) {
   s.bannerTicks = RATE * 2;
   s.events.push({ kind: boss ? "warning" : "wave", x: W / 2, y: H / 2, amount: s.wave });
   // Every pilot still at it is paid for the wave held.
-  if (s.wave > 1) for (const ship of s.ships) ship.score += (s.wave - 1) * 100;
+  if (s.wave > 1) for (const ship of s.pilots) ship.score += (s.wave - 1) * 100;
 }
 
 /** How much more a shape of this wave takes than one of the first, in percent. */
@@ -485,7 +498,7 @@ function spawn(s: SiegestormState, kind: FoeKind, road: number, x?: number, y?: 
   const path = s.roads[road]!;
   const [sx, sy] = cellXY(path[0]!);
   const hp = hpFor(s, kind);
-  const foe: Foe = { id: s.nextId++, kind, x: x ?? sx, y: y ?? sy, hp, max: hp, road, at: Math.min(at, path.length - 1), slow: 0, slowPct: 100, cool: 60, pace: 6, turn: 0, phase: 0, walked, hit: 0 };
+  const foe: Foe = { id: s.nextId++, kind, x: x ?? sx, y: y ?? sy, hp, max: hp, road, at: Math.min(at, path.length - 1), slow: 0, slowPct: 100, cool: 60, pace: 6, turn: 0, phase: 0, walked, hit: 0, by: -1, byAt: 0 };
   if (kind === "boss") {
     foe.boss = SIEGESTORM_BOSSES[s.bosses % SIEGESTORM_BOSSES.length]!;
     foe.cool = 90;
@@ -535,7 +548,7 @@ function angleTo(fx: number, fy: number, tx: number, ty: number): number {
 function nearestShip(s: SiegestormState, x: number, y: number, reach = Infinity): Ship | null {
   let best: Ship | null = null;
   let bestD = reach * reach;
-  for (const ship of s.ships) {
+  for (const ship of s.pilots) {
     if (ship.down > 0) continue;
     const d = sq(ship.x - x) + sq(ship.y - y);
     if (d < bestD) {
@@ -599,8 +612,13 @@ const shut = (f: Foe) => f.boss === "shell" && f.phase < SHELL_SHUT;
 
 // ---- Hurting shapes -----------------------------------------------------------------------------
 
-function hurtFoe(s: SiegestormState, f: Foe, damage: number, seat: number, rand: () => number, tower?: Tower) {
+function hurtFoe(s: SiegestormState, f: Foe, damage: number, seat: number, rand: () => number, tower?: Tower, shot = false) {
   if (f.hp <= 0) return;
+  const crossfire = shot && f.by >= 0 && f.by !== seat && s.tick - f.byAt <= CROSSFIRE_TICKS;
+  if (shot) {
+    f.by = seat;
+    f.byAt = s.tick;
+  }
   if (shut(f)) {
     s.events.push({ kind: "clang", x: f.x, y: f.y });
     return;
@@ -609,8 +627,9 @@ function hurtFoe(s: SiegestormState, f: Foe, damage: number, seat: number, rand:
   f.hit = 6;
   if (f.hp > 0) return;
   const spec = FOES[f.kind];
-  const ship = s.ships[seat] ?? s.ships[0]!;
-  const gain = spec.worth * s.mult;
+  const ship = s.pilots[seat] ?? s.pilots[0]!;
+  const gain = spec.worth * s.mult * (crossfire ? 2 : 1);
+  if (crossfire) s.events.push({ kind: "crossfire", x: f.x, y: f.y, seat, text: "Crossfire ×2" });
   ship.score += gain;
   ship.kills++;
   if (tower) tower.kills++;
@@ -626,7 +645,7 @@ function hurtFoe(s: SiegestormState, f: Foe, damage: number, seat: number, rand:
   if (f.kind === "boss") {
     s.bosses++;
     s.drops.push({ id: s.nextId++, kind: "tape", x: f.x, y: f.y, life: RATE * 15 });
-    for (const sh of s.ships) sh.bombs = Math.min(MAX_BOMBS, sh.bombs + 1);
+    for (const sh of s.pilots) sh.bombs = Math.min(MAX_BOMBS, sh.bombs + 1);
     s.bullets = [];
     s.banner = "Boss down!";
     s.bannerTicks = RATE * 2;
@@ -716,6 +735,30 @@ function fireTowers(s: SiegestormState, rand: () => number) {
   }
 }
 
+// ---- Crews ----------------------------------------------------------------------------------------
+
+/** The pairs of ships flying close enough together to be joined. */
+function tethers(s: SiegestormState): [number, number][] {
+  const out: [number, number][] = [];
+  for (let a = 0; a < s.pilots.length; a++)
+    for (let b = a + 1; b < s.pilots.length; b++) {
+      const A = s.pilots[a]!;
+      const B = s.pilots[b]!;
+      if (A.down > 0 || B.down > 0) continue;
+      if (sq(A.x - B.x) + sq(A.y - B.y) <= SIEGESTORM_TETHER_REACH * SIEGESTORM_TETHER_REACH) out.push([a, b]);
+    }
+  return out;
+}
+
+/** How far a spot is from a line between two others. */
+function nearSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = dx * dx + dy * dy;
+  const t = len === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len));
+  return Math.sqrt(sq(px - (ax + t * dx)) + sq(py - (ay + t * dy)));
+}
+
 // ---- Orders -------------------------------------------------------------------------------------
 
 function obey(s: SiegestormState, seat: number, input: SiegestormInput) {
@@ -758,7 +801,7 @@ function obey(s: SiegestormState, seat: number, input: SiegestormInput) {
     if (s.breath < 0) return;
     const bonus = Math.floor(s.breath / RATE);
     s.gold += bonus;
-    for (const ship of s.ships) ship.score += bonus * 25;
+    for (const ship of s.pilots) ship.score += bonus * 25;
     s.events.push({ kind: "sent", x: W / 2, y: H / 2, seat, amount: bonus, text: `+${bonus} gold` });
     s.breath = 0;
   }
@@ -767,7 +810,7 @@ function obey(s: SiegestormState, seat: number, input: SiegestormInput) {
 // ---- A tick -------------------------------------------------------------------------------------
 
 function loseShip(s: SiegestormState, seat: number) {
-  const ship = s.ships[seat]!;
+  const ship = s.pilots[seat]!;
   ship.down = DOWN_TICKS;
   s.mult = Math.max(1, Math.floor(s.mult / 2));
   s.lives = Math.max(0, s.lives - 1);
@@ -848,7 +891,7 @@ function step(s: SiegestormState, inputs: readonly (SiegestormInput | null | und
   }
 
   // Ships.
-  s.ships.forEach((ship, seat) => {
+  s.pilots.forEach((ship, seat) => {
     const input = given[seat]!;
     if (ship.down > 0) {
       if (--ship.down === 0) {
@@ -902,7 +945,7 @@ function step(s: SiegestormState, inputs: readonly (SiegestormInput | null | und
     for (const f of s.foes) {
       if (f.hp <= 0) continue;
       if (touching(shot.x, shot.y, SHOT_R, f.x, f.y, FOES[f.kind].r)) {
-        hurtFoe(s, f, shot.damage, shot.seat, rand);
+        hurtFoe(s, f, shot.damage, shot.seat, rand, undefined, true);
         shot.life = 0;
         break;
       }
@@ -912,6 +955,20 @@ function step(s: SiegestormState, inputs: readonly (SiegestormInput | null | und
 
   // Towers.
   fireTowers(s, rand);
+
+  // Crewmates close together: a beam between them, which hurts what it crosses.
+  if (s.tick % TETHER_EVERY === 0)
+    for (const [a, b] of tethers(s)) {
+      const A = s.pilots[a]!;
+      const B = s.pilots[b]!;
+      for (const f of s.foes) {
+        if (f.hp <= 0) continue;
+        if (nearSegment(f.x, f.y, A.x, A.y, B.x, B.y) <= FOES[f.kind].r + TETHER_WIDTH) {
+          hurtFoe(s, f, 1, (s.tick / TETHER_EVERY) % 2 === 0 ? a : b, rand);
+          s.events.push({ kind: "tether", x: f.x, y: f.y, seat: a });
+        }
+      }
+    }
 
   // Shapes.
   const [gx, gy] = cellXY(GATE_CELL);
@@ -942,8 +999,8 @@ function step(s: SiegestormState, inputs: readonly (SiegestormInput | null | und
       continue;
     }
     // Into a ship.
-    for (let seat = 0; seat < s.ships.length; seat++) {
-      const ship = s.ships[seat]!;
+    for (let seat = 0; seat < s.pilots.length; seat++) {
+      const ship = s.pilots[seat]!;
       if (ship.down > 0 || ship.ghost > 0) continue;
       if (touching(ship.x, ship.y, SHIP_CORE, f.x, f.y, Math.floor((FOES[f.kind].r * 4) / 5))) {
         loseShip(s, seat);
@@ -963,8 +1020,8 @@ function step(s: SiegestormState, inputs: readonly (SiegestormInput | null | und
     b.life--;
     if (b.x < -200 || b.x > W + 200 || b.y < -200 || b.y > H + 200) b.life = 0;
     if (b.life <= 0) continue;
-    for (let seat = 0; seat < s.ships.length; seat++) {
-      const ship = s.ships[seat]!;
+    for (let seat = 0; seat < s.pilots.length; seat++) {
+      const ship = s.pilots[seat]!;
       if (ship.down > 0 || ship.ghost > 0) continue;
       if (touching(ship.x, ship.y, SHIP_CORE, b.x, b.y, b.r)) {
         b.life = 0;
@@ -980,8 +1037,8 @@ function step(s: SiegestormState, inputs: readonly (SiegestormInput | null | und
     sh.life--;
     let pulled = false;
     let taken = false;
-    for (let seat = 0; seat < s.ships.length && !taken; seat++) {
-      const ship = s.ships[seat]!;
+    for (let seat = 0; seat < s.pilots.length && !taken; seat++) {
+      const ship = s.pilots[seat]!;
       if (ship.down > 0) continue;
       const d2 = sq(ship.x - sh.x) + sq(ship.y - sh.y);
       if (d2 <= SHARD_TAKE * SHARD_TAKE) {
@@ -1011,8 +1068,8 @@ function step(s: SiegestormState, inputs: readonly (SiegestormInput | null | und
   // Tape.
   for (const d of s.drops) {
     d.life--;
-    for (let seat = 0; seat < s.ships.length; seat++) {
-      const ship = s.ships[seat]!;
+    for (let seat = 0; seat < s.pilots.length; seat++) {
+      const ship = s.pilots[seat]!;
       if (ship.down === 0 && touching(ship.x, ship.y, SHIP_R, d.x, d.y, 160)) {
         d.life = 0;
         s.lives = Math.min(s.rules.lives + 10, s.lives + 5);
@@ -1035,7 +1092,7 @@ function step(s: SiegestormState, inputs: readonly (SiegestormInput | null | und
 // ---- Views and summaries ------------------------------------------------------------------------
 
 function crewScore(s: SiegestormState) {
-  return s.ships.reduce((t, sh) => t + sh.score, 0);
+  return s.pilots.reduce((t, sh) => t + sh.score, 0);
 }
 
 function build(s: SiegestormState): ArcadeBuild {
@@ -1106,10 +1163,15 @@ function view(s: SiegestormState): ArcadeView {
     if (f.hit > 0 && !t.mark) t.mark = "hit";
     things.push(t);
   }
-  s.ships.forEach((ship, seat) => {
+  s.pilots.forEach((ship, seat) => {
     if (ship.down > 0) return;
     things.push({ id: 1_000_000 + seat, kind: "ship", x: ship.x, y: ship.y, r: SHIP_R, core: SHIP_CORE, angle: ship.aim, seat, tone: TONES[seat], ...(ship.ghost > 0 ? { ghost: true } : {}) });
   });
+  for (const [a, b] of tethers(s)) {
+    const A = s.pilots[a]!;
+    const B = s.pilots[b]!;
+    things.push({ id: 2_000_000 + a * 8 + b, kind: "tether", x: Math.round((A.x + B.x) / 2), y: Math.round((A.y + B.y) / 2), r: Math.max(1, Math.round(Math.sqrt(sq(A.x - B.x) + sq(A.y - B.y)) / 2)), seat: a, level: b });
+  }
   for (const sh of s.shots) things.push({ id: sh.id, kind: "shot", x: sh.x, y: sh.y, r: SHOT_R, seat: sh.seat, tone: TONES[sh.seat] });
   for (const b of s.bullets) things.push({ id: b.id, kind: "bullet", x: b.x, y: b.y, r: b.r, tone: "red" });
   const boss = s.foes.find((f) => f.kind === "boss");
@@ -1120,7 +1182,7 @@ function view(s: SiegestormState): ArcadeView {
     seats: s.seats,
     field: { ...SIEGESTORM_FIELD },
     things,
-    pilots: s.ships.map((ship, seat) => ({
+    pilots: s.pilots.map((ship, seat) => ({
       seat,
       playing: s.phase !== "over",
       score: ship.score,
@@ -1143,7 +1205,7 @@ function view(s: SiegestormState): ArcadeView {
 }
 
 function summary(s: SiegestormState): ArcadeSummary {
-  const scores = s.ships.map((sh) => sh.score);
+  const scores = s.pilots.map((sh) => sh.score);
   const score = crewScore(s);
   return {
     game: "siegestorm",
@@ -1210,7 +1272,7 @@ function bestCell(s: SiegestormState, reach: number, rand: () => number): [numbe
 function bot(s: SiegestormState, seat: number, style: PlayStyle, rand: () => number = Math.random): SiegestormInput {
   const skill = style.skill ?? 0.7;
   const sloppy = style.sloppy ?? 0.1;
-  const ship = s.ships[seat];
+  const ship = s.pilots[seat];
   if (!ship || s.phase === "over") return { ...IDLE, n: s.seen[seat] ?? 0 };
   let order: Pick<SiegestormInput, "n" | "cmd" | "col" | "row" | "kind"> = { n: s.seen[seat] ?? 0, cmd: "none", col: 0, row: 0, kind: "dart" };
   // Orders now and then: seat by seat, so a crew doesn't all spend the same gold at once.
@@ -1250,6 +1312,13 @@ function bot(s: SiegestormState, seat: number, style: PlayStyle, rand: () => num
     const [vx, vy] = toward(gx, gy, nearest.x, nearest.y, 900);
     tx = gx + vx;
     ty = gy + vy;
+  }
+  // A crew keeps together, so the tether between them does its work: the others fly on the lead ship's wing.
+  const lead = s.pilots.find((p, i) => i !== seat && p.down === 0 && i < seat);
+  if (lead && !shard && skill > 0.5) {
+    const side = seat % 2 ? 1 : -1;
+    tx = Math.round((tx + lead.x + side * 1300) / 2);
+    ty = Math.round((ty + lead.y + 500) / 2);
   }
   let mx = tx - ship.x;
   let my = ty - ship.y;
