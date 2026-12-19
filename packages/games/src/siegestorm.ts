@@ -28,6 +28,10 @@
 // `SIEGESTORM_TETHER_REACH` of each other are joined by a beam that hurts every shape it crosses, and
 // a shape one pilot has been shooting that another brings down pays double: a crossfire.
 //
+// With `commander`, a crew splits the work: one seat has no ship and commands, placing, upgrading
+// and selling every tower (for a fifth less), sending the waves and marking hexes for the pilots; the
+// pilots fly, shoot and fetch the gold, and can't build. Anyone may mark a hex.
+//
 // The towers (from Tower of Ryan), each with two upgrades: Dart (quick single shots), Frost (slows
 // all it hits), Mortar (slow, and hurts round where it lands) and Tesla (jumps from shape to shape).
 // A tower can be sold for most of what was spent on it. Between waves there is a breath to build in;
@@ -110,13 +114,20 @@ export interface SiegestormRules extends BaseRules {
   toughness: number;
   /** Flushes each ship starts with. */
   bombs: number;
+  /**
+   * Who commands, with a crew: 0 nobody (everyone flies and builds), 1 the first seat, 2 the last.
+   * The commander has no ship: they place, upgrade and sell every tower (for a fifth less), send the
+   * waves, and mark hexes for the pilots; the pilots fly and fetch the gold, and can't build.
+   */
+  commander: number;
 }
 
 export const SIEGESTORM_PRESETS: SiegestormRules[] = [
-  { id: "standard", name: "Standard", lives: 20, gold: 120, ways: 3, toughness: 100, bombs: 2 },
-  { id: "gentle", name: "Gentle", lives: 30, gold: 180, ways: 2, toughness: 75, bombs: 3 },
-  { id: "storm", name: "Full storm", lives: 15, gold: 120, ways: 4, toughness: 125, bombs: 2 },
-  { id: "lastgate", name: "Last gate", lives: 1, gold: 150, ways: 3, toughness: 100, bombs: 3 },
+  { id: "standard", name: "Standard", lives: 20, gold: 120, ways: 3, toughness: 100, bombs: 2, commander: 0 },
+  { id: "gentle", name: "Gentle", lives: 30, gold: 180, ways: 2, toughness: 75, bombs: 3, commander: 0 },
+  { id: "storm", name: "Full storm", lives: 15, gold: 120, ways: 4, toughness: 125, bombs: 2, commander: 0 },
+  { id: "lastgate", name: "Last gate", lives: 1, gold: 150, ways: 3, toughness: 100, bombs: 3, commander: 0 },
+  { id: "commander", name: "Commander", lives: 20, gold: 130, ways: 3, toughness: 100, bombs: 2, commander: 1 },
 ];
 
 /**
@@ -131,7 +142,7 @@ export interface SiegestormInput {
   aim: number;
   bomb: boolean;
   n: number;
-  cmd: "none" | "build" | "upgrade" | "sell" | "send";
+  cmd: "none" | "build" | "upgrade" | "sell" | "send" | "mark";
   col: number;
   row: number;
   kind: SiegestormTower;
@@ -193,6 +204,8 @@ interface Ship {
   kills: number;
   guns: number;
   bombHeld: boolean;
+  /** The commander's: never flown, never on the field. */
+  command?: boolean;
 }
 
 interface Foe {
@@ -297,6 +310,10 @@ export interface SiegestormState {
   shards: Shard[];
   drops: Drop[];
   towers: Tower[];
+  /** The seat that commands, or -1 where everyone flies and builds. */
+  commander: number;
+  /** Hexes marked for the pilots, each for a few seconds. */
+  marks: { col: number; row: number; seat: number; life: number }[];
   /** The last order number carried out for each seat. */
   seen: number[];
   bosses: number;
@@ -328,6 +345,21 @@ function neighbours(cell: number): number[] {
 }
 
 const sq = (n: number) => n * n;
+/** The hex nearest a spot. */
+function cellOf(x: number, y: number): [number, number] {
+  let best: [number, number] = [0, 0];
+  let bestD = Infinity;
+  for (let row = 0; row < ROWS; row++)
+    for (let col = 0; col < COLS; col++) {
+      const [cx, cy] = siegestormCellAt(col, row);
+      const d = sq(cx - x) + sq(cy - y);
+      if (d < bestD) {
+        bestD = d;
+        best = [col, row];
+      }
+    }
+  return best;
+}
 const cellXY = (cell: number) => siegestormCellAt(cell % COLS, Math.floor(cell / COLS));
 
 /** The roads: from a way in on each of `ways` sides to the gate, winding by the seed. */
@@ -407,6 +439,8 @@ function newGame(rules: SiegestormRules, seats: number, seed: number): Siegestor
     drops: [],
     towers: [],
     seen: Array.from({ length: n }, () => 0),
+    commander: n >= 2 && rules.commander === 1 ? 0 : n >= 2 && rules.commander === 2 ? n - 1 : -1,
+    marks: [],
     bosses: 0,
     banner: "Hold the gate",
     bannerTicks: RATE * 3,
@@ -420,6 +454,12 @@ function newGame(rules: SiegestormRules, seats: number, seed: number): Siegestor
     const ship = newShip();
     ship.bombs = rules.bombs;
     ship.x += (i - (n - 1) / 2) * 260;
+    if (i === s.commander) {
+      // Never on the field: held "out" for good, so nothing finds it, hits it or is picked up by it.
+      ship.command = true;
+      ship.down = 1;
+      ship.bombs = 0;
+    }
     s.pilots.push(ship);
   }
   return s;
@@ -662,7 +702,10 @@ function towerAt(s: SiegestormState, col: number, row: number) {
 export function siegestormBuildCost(towers: number, kind: SiegestormTower): number {
   return TOWERS[kind].costs[0] + towers * CROWDING;
 }
-const buildCost = (s: SiegestormState, kind: SiegestormTower) => siegestormBuildCost(s.towers.length, kind);
+/** A commander's towers cost a fifth less. */
+const commanded = (s: SiegestormState, cost: number) => (s.commander >= 0 ? Math.round((cost * 4) / 5) : cost);
+const buildCost = (s: SiegestormState, kind: SiegestormTower) => commanded(s, siegestormBuildCost(s.towers.length, kind));
+const upgradeCost = (s: SiegestormState, t: Tower) => commanded(s, TOWERS[t.kind].costs[t.level]!);
 
 function canBuild(s: SiegestormState, col: number, row: number): boolean {
   if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return false;
@@ -765,6 +808,16 @@ function obey(s: SiegestormState, seat: number, input: SiegestormInput) {
   if (input.n === s.seen[seat]) return;
   s.seen[seat] = input.n;
   const { col, row } = input;
+  if (s.commander >= 0 && seat !== s.commander && (input.cmd === "build" || input.cmd === "upgrade" || input.cmd === "sell" || input.cmd === "send")) {
+    s.events.push({ kind: "refused", x: 0, y: 0, seat, text: "The commander builds" });
+    return;
+  }
+  if (input.cmd === "mark") {
+    s.marks = [...s.marks.filter((m) => m.seat !== seat || s.marks.filter((o) => o.seat === seat).length < 2), { col, row, seat, life: RATE * 4 }].slice(-6);
+    const [x, y] = siegestormCellAt(col, row);
+    s.events.push({ kind: "mark", x, y, seat });
+    return;
+  }
   if (input.cmd === "build") {
     const spec = TOWERS[input.kind];
     const cost = buildCost(s, input.kind);
@@ -779,7 +832,7 @@ function obey(s: SiegestormState, seat: number, input: SiegestormInput) {
   } else if (input.cmd === "upgrade") {
     const t = towerAt(s, col, row);
     if (!t || t.level >= 3) return;
-    const cost = TOWERS[t.kind].costs[t.level]!;
+    const cost = upgradeCost(s, t);
     if (s.gold < cost) {
       s.events.push({ kind: "refused", x: 0, y: 0, seat });
       return;
@@ -891,8 +944,11 @@ function step(s: SiegestormState, inputs: readonly (SiegestormInput | null | und
   }
 
   // Ships.
+  for (const m of s.marks) m.life--;
+  s.marks = s.marks.filter((m) => m.life > 0);
   s.pilots.forEach((ship, seat) => {
     const input = given[seat]!;
+    if (ship.command) return;
     if (ship.down > 0) {
       if (--ship.down === 0) {
         const [gx, gy] = cellXY(GATE_CELL);
@@ -1122,7 +1178,7 @@ function build(s: SiegestormState): ArcadeBuild {
       label: TOWERS[t.kind].label,
       level: t.level,
       maxLevel: 3,
-      upgrade: t.level < 3 ? TOWERS[t.kind].costs[t.level]! : null,
+      upgrade: t.level < 3 ? upgradeCost(s, t) : null,
       sell: Math.floor((t.spent * 7) / 10),
       range: TOWERS[t.kind].range[t.level - 1]!,
       seat: t.seat,
@@ -1150,6 +1206,10 @@ function view(s: SiegestormState): ArcadeView {
     const [x, y] = siegestormCellAt(t.col, t.row);
     things.push({ id: t.id, kind: `tower:${t.kind}`, x, y, r: 200, level: t.level, range: TOWERS[t.kind].range[t.level - 1]!, seat: t.seat, tone: TOWERS[t.kind].tone });
   }
+  s.marks.forEach((m, i) => {
+    const [x, y] = siegestormCellAt(m.col, m.row);
+    things.push({ id: 3_000_000 + i, kind: "mark", x, y, r: 300, seat: m.seat, health: Math.round((m.life * 1000) / (RATE * 4)) });
+  });
   for (const sh of s.shards) things.push({ id: sh.id, kind: "shard", x: sh.x, y: sh.y, r: 45, ...(sh.life < RATE * 2 ? { ghost: true } : {}) });
   for (const d of s.drops) things.push({ id: d.id, kind: `drop:${d.kind}`, x: d.x, y: d.y, r: 150 });
   for (const f of s.foes) {
@@ -1191,7 +1251,7 @@ function view(s: SiegestormState): ArcadeView {
         { key: "gold", label: "Gold", value: s.gold },
         { key: "mult", label: "×", value: s.mult, max: MAX_MULT },
         { key: "bombs", label: "Flushes", value: ship.bombs, max: MAX_BOMBS },
-        ...(ship.down > 0 ? [{ key: "down", label: "Back in", value: Math.ceil(ship.down / RATE) }] : []),
+        ...(ship.command ? [{ key: "commander", label: "Commander", value: 1 }] : ship.down > 0 ? [{ key: "down", label: "Back in", value: Math.ceil(ship.down / RATE) }] : []),
       ],
     })),
     score: crewScore(s),
@@ -1224,7 +1284,7 @@ function summary(s: SiegestormState): ArcadeSummary {
 // ---- Controls from outside ----------------------------------------------------------------------
 
 const IDLE: SiegestormInput = { dx: 0, dy: 0, aim: SIEGESTORM_NO_AIM, bomb: false, n: 0, cmd: "none", col: 0, row: 0, kind: "dart" };
-const CMDS = ["none", "build", "upgrade", "sell", "send"] as const;
+const CMDS = ["none", "build", "upgrade", "sell", "send", "mark"] as const;
 
 function input(given: unknown): SiegestormInput {
   if (!given || typeof given !== "object") return IDLE;
@@ -1275,19 +1335,28 @@ function bot(s: SiegestormState, seat: number, style: PlayStyle, rand: () => num
   const ship = s.pilots[seat];
   if (!ship || s.phase === "over") return { ...IDLE, n: s.seen[seat] ?? 0 };
   let order: Pick<SiegestormInput, "n" | "cmd" | "col" | "row" | "kind"> = { n: s.seen[seat] ?? 0, cmd: "none", col: 0, row: 0, kind: "dart" };
-  // Orders now and then: seat by seat, so a crew doesn't all spend the same gold at once.
-  if (s.tick % 45 === (seat * 11) % 45) {
+  const commanding = s.commander === seat;
+  const builds = s.commander < 0 || commanding;
+  // A commander marks the hex of the shape nearest to getting through, every few seconds.
+  if (commanding && s.tick % 150 === 70 && s.foes.length) {
+    const [gx, gy] = cellXY(GATE_CELL);
+    const worst = s.foes.reduce((a, b) => (sq(a.x - gx) + sq(a.y - gy) - (a.kind === "boss" ? 1e8 : 0) < sq(b.x - gx) + sq(b.y - gy) - (b.kind === "boss" ? 1e8 : 0) ? a : b));
+    const [mc, mr] = cellOf(worst.x, worst.y);
+    return input({ ...IDLE, n: (s.seen[seat] ?? 0) + 1, cmd: "mark", col: mc, row: mr });
+  }
+  // Orders now and then: seat by seat, so a crew doesn't all spend the same gold at once. A commander, more often.
+  if (builds && s.tick % (commanding ? 25 : 45) === (seat * 11) % (commanding ? 25 : 45)) {
     const kinds: SiegestormTower[] = ["dart", "dart", "frost", "mortar", "tesla", "dart", "mortar"];
     const kind = kinds[s.towers.length % kinds.length]!;
     const weakest = [...s.towers].filter((t) => t.level < 3).sort((a, b) => a.level - b.level)[0];
     const n = (s.seen[seat] ?? 0) + 1;
-    if (weakest && s.towers.length >= 5 && rand() < 0.5 && s.gold >= TOWERS[weakest.kind].costs[weakest.level]!) order = { n, cmd: "upgrade", col: weakest.col, row: weakest.row, kind: weakest.kind };
+    if (weakest && s.towers.length >= 5 && rand() < 0.5 && s.gold >= upgradeCost(s, weakest)) order = { n, cmd: "upgrade", col: weakest.col, row: weakest.row, kind: weakest.kind };
     else if (s.gold >= buildCost(s, kind)) {
       const cell = bestCell(s, TOWERS[kind].range[0], rand);
       if (cell) order = { n, cmd: "build", col: cell[0], row: cell[1], kind };
-    } else if (seat === 0 && s.breath > RATE * 4 && skill > 0.8 && s.towers.length >= 4 && !s.foes.length && !s.shards.length && rand() < 0.35) order = { n, cmd: "send", col: 0, row: 0, kind: "dart" };
+    } else if ((commanding || (s.commander < 0 && seat === 0)) && s.breath > RATE * 4 && skill > 0.8 && s.towers.length >= 4 && !s.foes.length && !s.shards.length && rand() < 0.35) order = { n, cmd: "send", col: 0, row: 0, kind: "dart" };
   }
-  if (ship.down > 0) return { ...IDLE, ...order };
+  if (ship.down > 0 || ship.command) return { ...IDLE, ...order };
   // Where to be. A good pilot goes out to the fight: it picks the shape nearest to getting through
   // (or the boss), circles it at a safe distance while it shoots, darts for shards when they're close
   // and the air is clear, sweeps up what's left between waves, and waits by the road the next wave
@@ -1306,7 +1375,12 @@ function bot(s: SiegestormState, seat: number, style: PlayStyle, rand: () => num
       nearest = f;
     }
     // Close to the gate counts for a lot; close to me, for some; a boss, for everything.
-    const score = Math.sqrt(sq(f.x - gx) + sq(f.y - gy)) + Math.sqrt(d) * 0.6 - (f.kind === "boss" ? 6000 : 0) - (f.kind === "chaser" && d < 1500 * 1500 ? 2500 : 0);
+    const marked = s.marks.some((m) => {
+      if (m.seat === seat) return false;
+      const [mx0, my0] = siegestormCellAt(m.col, m.row);
+      return sq(f.x - mx0) + sq(f.y - my0) < 1600 * 1600;
+    });
+    const score = Math.sqrt(sq(f.x - gx) + sq(f.y - gy)) + Math.sqrt(d) * 0.6 - (f.kind === "boss" ? 6000 : 0) - (f.kind === "chaser" && d < 1500 * 1500 ? 2500 : 0) - (marked ? 3500 : 0);
     if (score < preyScore) {
       preyScore = score;
       prey = f;
@@ -1398,6 +1472,7 @@ function normalize(rules: unknown): SiegestormRules {
     ways: number(given.ways, preset.ways, 2, 4),
     toughness: number(given.toughness, preset.toughness, 50, 200),
     bombs: number(given.bombs, preset.bombs, 0, MAX_BOMBS),
+    commander: number(given.commander, preset.commander, 0, 2),
   };
 }
 
@@ -1417,6 +1492,7 @@ export const siegestorm: ArcadeGame<SiegestormRules, SiegestormState, Siegestorm
     { key: "ways", label: "Roads", hint: "How many ways in", kind: "choice", options: [[2, "Two"], [3, "Three"], [4, "Four"]] },
     { key: "toughness", label: "Toughness", kind: "choice", options: [[75, "Soft"], [100, "Normal"], [125, "Tough"], [160, "Brutal"]] },
     { key: "bombs", label: "Flushes", hint: "Each ship starts with these. A flush clears every bullet and hurts what's near", kind: "number", min: 0, max: MAX_BOMBS },
+    { key: "commander", label: "Commander", hint: "With a crew: one seat has no ship, and places every tower (for a fifth less), sends the waves and marks hexes; the pilots fly", kind: "choice", options: [[0, "Nobody: everyone flies and builds"], [1, "The first seat commands"], [2, "The last seat commands"]] },
   ],
   normalize,
   validate(rules) {
@@ -1426,6 +1502,7 @@ export const siegestorm: ArcadeGame<SiegestormRules, SiegestormState, Siegestorm
     if (!Number.isInteger(rules.ways) || rules.ways < 2 || rules.ways > 4) problems.push("There must be two to four roads.");
     if (!Number.isInteger(rules.toughness) || rules.toughness < 50 || rules.toughness > 200) problems.push("Toughness must be between 50% and 200%.");
     if (!Number.isInteger(rules.bombs) || rules.bombs < 0 || rules.bombs > MAX_BOMBS) problems.push(`Flushes must be between 0 and ${MAX_BOMBS}.`);
+    if (![0, 1, 2].includes(rules.commander)) problems.push("Commander must be nobody, the first seat or the last.");
     return problems;
   },
   describe(rules) {
@@ -1434,6 +1511,7 @@ export const siegestorm: ArcadeGame<SiegestormRules, SiegestormState, Siegestorm
       "Shoot where you aim. Shapes leave shards: each is gold and one more on the multiplier. A ship lost halves it and costs the gate a life.",
       `Build Darts, Frosts, Mortars and Teslas beside the roads, and upgrade them twice. A boss every ${SIEGESTORM_BOSS_EVERY}th wave.`,
       ...(rules.toughness !== 100 ? [`Shapes take ${rules.toughness}% of the usual.`] : []),
+      ...(rules.commander ? [`With a crew, the ${rules.commander === 1 ? "first" : "last"} seat commands: no ship, every tower theirs to place (for a fifth less), and hexes to mark for the pilots, who fly and fetch the gold. Alone, you do both.`] : []),
     ];
   },
   controls: [
